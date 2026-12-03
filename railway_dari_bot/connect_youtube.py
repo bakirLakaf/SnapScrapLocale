@@ -25,6 +25,13 @@ if sys.platform == "win32":
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
+# استخدم مخزن شهادات ويندوز (يلزم مع برامج تفحص HTTPS مثل Avast Web Shield): pip install truststore
+try:
+    import truststore
+    truststore.inject_into_ssl()
+except ImportError:
+    pass
+
 from google_auth_oauthlib.flow import InstalledAppFlow  # noqa: E402
 from googleapiclient.discovery import build  # noqa: E402
 
@@ -70,7 +77,12 @@ def main():
         print("❌ لا توجد ملفات client_secret في webapp/client_secrets (أو لا تطابق الأرقام المطلوبة).")
         sys.exit(1)
 
-    ok = sum(1 for s in secrets if connect(s))
+    ok = 0
+    for s in secrets:
+        try:
+            ok += connect(s)
+        except Exception as e:  # مشروع معطّل/محذوف لا يوقف بقية المشاريع
+            print(f"❌ {s.name}: {e}")
     print(f"\n📊 رُبطت القناة بـ {ok} من {len(secrets)} ملف أسرار.")
     if ok:
         print("📋 التالي: python railway_dari_bot/seed_tokens.py ثم ضع الناتج في سر GitHub باسم TOKENS_BUNDLE.")
