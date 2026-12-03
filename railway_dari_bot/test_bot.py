@@ -76,16 +76,23 @@ assert (auto_dari.TOKENS_DIR / "token_99_UCmine.json").read_text() == "NEW"
 assert "token_99_UCmine.json" not in ys.load_token_health()
 
 
-# 3. البدء 23:30 الجزائر → الطويل 00:30 بعدها، وأول شورت 08:00 اليوم التالي
-class FrozenDT(datetime):
-    @classmethod
-    def now(cls, tz=None):
-        return datetime(2026, 12, 3, 23, 30, tzinfo=auto_dari.ALGERIA_TZ).astimezone(tz)
+# 3. يوم السنابات ثابت حتى لو تأخر cron بعد منتصف الليل؛ الطويل 00:30، وأول شورت 08:00 اليوم التالي
+def frozen_at(day, hour, minute):
+    class FrozenDT(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, day, hour, minute, tzinfo=auto_dari.ALGERIA_TZ).astimezone(tz)
+    return FrozenDT
 
 
-auto_dari.datetime = FrozenDT
-long_at, _ = auto_dari.compute_publish_at()
+auto_dari.datetime = frozen_at(3, 23, 30)
+assert auto_dari.snap_date_str() == "2026-12-03"
+auto_dari.datetime = frozen_at(4, 0, 40)  # تأخّر 70 دقيقة
+assert auto_dari.snap_date_str() == "2026-12-03"
+long_at, _ = auto_dari.compute_publish_at("2026-12-03")
 assert long_at == "2026-12-03T23:30:00Z", long_at  # 00:30 الجزائر = 23:30 UTC
+auto_dari.PUBLISH_HOUR_DZ, auto_dari.PUBLISH_MINUTE_DZ = 23, 0
+assert auto_dari.compute_publish_at("2026-12-03")[0] == "2026-12-03T22:00:00Z"  # 23:00 نفس اليوم
 shorts_base, first_dz = auto_dari.compute_shorts_publish_at("2026-12-03")
 assert first_dz.strftime("%Y-%m-%d %H:%M") == "2026-12-04 08:00", first_dz
 

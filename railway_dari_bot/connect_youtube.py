@@ -10,7 +10,7 @@ connect_youtube.py — ربط قناتك على يوتيوب (أداة محلي�
 الاستخدام (من جذر المشروع):
     python railway_dari_bot/connect_youtube.py          # كل ملفات الأسرار
     python railway_dari_bot/connect_youtube.py 11 12    # ملفات محددة فقط
-ثم: python railway_dari_bot/seed_tokens.py  وانسخ الناتج إلى TOKENS_BUNDLE في Railway.
+ثم: python railway_dari_bot/seed_tokens.py  ثم ضع الناتج في سر GitHub باسم TOKENS_BUNDLE.
 """
 import os
 import sys
@@ -49,7 +49,7 @@ def connect(secret_path):
     ch_id, title = items[0]["id"], items[0]["snippet"]["title"]
     if ch_id != CHANNEL_ID:
         print(f"❌ اخترت قناة «{title}» ({ch_id}) وليست القناة المطلوبة {CHANNEL_ID}. لم يُحفظ التوكن.")
-        print("   إن كانت هذه قناتك فعلاً: اضبط CHANNEL_ID بمعرّفها هنا وفي Railway ثم أعد التشغيل.")
+        print("   إن كانت هذه قناتك فعلاً: اضبط CHANNEL_ID بمعرّفها هنا وفي .github/workflows/daily_snap.yml ثم أعد التشغيل.")
         return False
 
     token_path = _get_token_for_secret(ch_id, None, secret_path)
@@ -73,7 +73,7 @@ def main():
     ok = sum(1 for s in secrets if connect(s))
     print(f"\n📊 رُبطت القناة بـ {ok} من {len(secrets)} ملف أسرار.")
     if ok:
-        print("📋 التالي: python railway_dari_bot/seed_tokens.py ثم انسخ الناتج إلى TOKENS_BUNDLE في Railway.")
+        print("📋 التالي: python railway_dari_bot/seed_tokens.py ثم ضع الناتج في سر GitHub باسم TOKENS_BUNDLE.")
     sys.exit(0 if ok else 1)
 
 

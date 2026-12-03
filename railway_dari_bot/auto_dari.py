@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-auto_dari.py — بوت يومي مستقل لـ Railway (Cron).
+auto_dari.py — بوت يومي مستقل (GitHub Actions أو Railway Cron).
 
 يقوم بالتسلسل التالي مرة واحدة ثم ينطفئ:
   1. فك حزمة التوكنات/الأسرار (TOKENS_BUNDLE) إلى أماكنها على الـ Volume.
@@ -140,13 +140,21 @@ def ensure_account_config():
 
 
 # ── 3. حساب وقت النشر المجدول (UTC) ────────────────────────────────────────
-def compute_publish_at():
-    """يُرجع وقت النشر بصيغة يوتيوب (UTC) عند الساعة المحددة بتوقيت الجزائر اليوم."""
-    now_dz = datetime.now(ALGERIA_TZ)
-    target_dz = now_dz.replace(hour=PUBLISH_HOUR_DZ, minute=PUBLISH_MINUTE_DZ, second=0, microsecond=0)
-    # إن كان الوقت قد فات اليوم، انقله لليوم التالي
-    if target_dz <= now_dz + timedelta(minutes=5):
-        target_dz += timedelta(days=1)
+def snap_date_str():
+    """يوم السنابات بتوقيت الجزائر. تشغيل قبل 06:00 (cron تأخّر بعد منتصف الليل) يُحسب لليوم السابق."""
+    return (datetime.now(ALGERIA_TZ) - timedelta(hours=6)).strftime("%Y-%m-%d")
+
+
+def compute_publish_at(date_str):
+    """
+    وقت نشر الفيديو الطويل (UTC) مربوطاً بيوم السنابات وليس بلحظة التشغيل:
+    الساعات 12–23 = نفس يوم السنابات، والساعات 0–11 = بعد منتصف الليل التالي (الافتراضي 00:30).
+    إن فات الوقت بسبب تأخر التشغيل، يجعله upload_from_folder بعد 5 دقائق من الرفع بدل تأجيله يوماً.
+    """
+    snap_day = datetime.strptime(date_str, "%Y-%m-%d").replace(tzinfo=ALGERIA_TZ)
+    target_dz = snap_day + timedelta(
+        days=0 if PUBLISH_HOUR_DZ >= 12 else 1, hours=PUBLISH_HOUR_DZ, minutes=PUBLISH_MINUTE_DZ
+    )
     target_utc = target_dz.astimezone(timezone.utc)
     return target_utc.strftime("%Y-%m-%dT%H:%M:%SZ"), target_dz
 
@@ -285,7 +293,7 @@ def cleanup_account(date_str):
 
 # ── التسلسل الرئيسي ────────────────────────────────────────────────────────
 def main():
-    log("🚀 بدء بوت ضاري الفلاح اليومي على Railway")
+    log("🚀 بدء بوت ضاري الفلاح اليومي")
     log(f"   الحساب: {SNAP_USERNAME} | القناة: {CHANNEL_ID}")
 
     # 0. استرجاع التوكنات + حد خيوط ffmpeg
@@ -293,10 +301,10 @@ def main():
     ensure_account_config()
     setup_ffmpeg_thread_limit()
 
-    # تاريخ السنابات = اليوم بتوقيت الجزائر.
+    # تاريخ السنابات بتوقيت الجزائر (انظر snap_date_str).
     # نمرّره صراحةً إلى SnapScrap.py (--date) ليطابق مجلّد التحميل مجلّد الدمج،
     # وإلا فعند تجاوز منتصف الليل يختلف تاريخ الحاوية (UTC) عن تاريخ الجزائر.
-    date_str = datetime.now(ALGERIA_TZ).strftime("%Y-%m-%d")
+    date_str = snap_date_str()
     log(f"📅 تاريخ السنابات: {date_str}")
 
     # 1. التحميل
@@ -338,7 +346,7 @@ def main():
     from webapp.youtube_service import upload_from_folder
 
     # 3أ. رفع الفيديو الطويل (نفس اليوم 23:00)
-    long_at, long_dz = compute_publish_at()
+    long_at, long_dz = compute_publish_at(date_str)
     log(f"⏰ الفيديو الطويل: {long_dz.strftime('%Y-%m-%d %H:%M')} الجزائر ({long_at} UTC)")
     try:
         result_full = upload_from_folder(

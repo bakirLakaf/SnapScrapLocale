@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-seed_tokens.py — أداة محلية (تُشغَّل على جهازك فقط، ليست على Railway).
+seed_tokens.py — أداة محلية (تُشغَّل على جهازك فقط).
 
 تضغط كل توكنات اليوتيوب وملفات الأسرار في حزمة tar.gz مرمّزة base64،
-ثم تطبعها / تحفظها في ملف لتنسخها داخل متغير البيئة TOKENS_BUNDLE على Railway.
+ثم تطبعها / تحفظها في ملف لتضعها في سر GitHub Actions باسم TOKENS_BUNDLE.
 
 الاستخدام:
     python railway_dari_bot/seed_tokens.py
@@ -66,8 +66,9 @@ def main():
     print(f"   حُفظ في: {OUTPUT}")
     print()
     print("📋 الخطوة التالية:")
-    print("   1. افتح الملف tokens_bundle.txt وانسخ كل محتواه.")
-    print("   2. في Railway → Variables → أضف متغيراً اسمه TOKENS_BUNDLE وألصق المحتوى.")
+    print("   من مجلد المشروع في PowerShell:")
+    print("   Get-Content railway_dari_bot/tokens_bundle.txt | gh secret set TOKENS_BUNDLE")
+    print("   (أو: GitHub → Settings → Secrets and variables → Actions → New repository secret)")
     print("   ⚠️ لا ترفع tokens_bundle.txt إلى git (مضاف إلى .gitignore).")
 
 
