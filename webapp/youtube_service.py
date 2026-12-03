@@ -306,9 +306,12 @@ def get_youtube_service(channel_id=None, token_path_override=None, client_secret
                 
                 # Final check: can we actually build a service?
                 service = build("youtube", "v3", credentials=creds)
-                # Test connectivity
-                service.channels().list(part="id", mine=True).execute()
-                
+                # Test connectivity + refuse a token that belongs to another channel
+                items = service.channels().list(part="id", mine=True).execute().get("items", [])
+                if channel_id and channel_id not in [i["id"] for i in items]:
+                    errors.append(f"Token {token_path.name} belongs to another channel, skipped.")
+                    break  # Next token: the secret does not change which channel a token is for
+
                 return service, None
 
             except Exception as e:

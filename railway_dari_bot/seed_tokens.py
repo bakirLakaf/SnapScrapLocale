@@ -10,11 +10,12 @@ seed_tokens.py — أداة محلية (تُشغَّل على جهازك فقط�
     # → يُنشئ railway_dari_bot/tokens_bundle.txt  (انسخ محتواه إلى TOKENS_BUNDLE)
 
 يشمل:
-    stories/tokens/*.json            → tokens/
-    webapp/client_secrets/*.json     → client_secrets/
+    stories/tokens/*_<CHANNEL_ID>.json → tokens/   (توكنات قناتك فقط)
+    webapp/client_secrets/*.json       → client_secrets/
 """
 import base64
 import io
+import os
 import sys
 import tarfile
 from pathlib import Path
@@ -30,14 +31,15 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 TOKENS_DIR = REPO_ROOT / "stories" / "tokens"
 CLIENT_SECRETS_DIR = REPO_ROOT / "webapp" / "client_secrets"
 OUTPUT = Path(__file__).resolve().parent / "tokens_bundle.txt"
+CHANNEL_ID = os.environ.get("CHANNEL_ID", "UCg5d06i5nWe5FihOOilC-Kg")
 
 
-def add_dir(tar, src_dir: Path, arc_prefix: str):
+def add_dir(tar, src_dir: Path, arc_prefix: str, pattern: str = "*.json"):
     count = 0
     if not src_dir.exists():
         print(f"⚠️ غير موجود: {src_dir}")
         return 0
-    for p in sorted(src_dir.glob("*.json")):
+    for p in sorted(src_dir.glob(pattern)):
         if not p.is_file():
             continue
         tar.add(str(p), arcname=f"{arc_prefix}/{p.name}")
@@ -48,11 +50,11 @@ def add_dir(tar, src_dir: Path, arc_prefix: str):
 def main():
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        n_tokens = add_dir(tar, TOKENS_DIR, "tokens")
+        n_tokens = add_dir(tar, TOKENS_DIR, "tokens", f"*_{CHANNEL_ID}.json")
         n_secrets = add_dir(tar, CLIENT_SECRETS_DIR, "client_secrets")
 
-    if n_tokens == 0 and n_secrets == 0:
-        print("❌ لم يُعثر على أي توكنات أو أسرار. تأكد أنك في المجلد الصحيح.")
+    if n_tokens == 0:
+        print(f"❌ لا توجد توكنات للقناة {CHANNEL_ID}. شغّل أولاً: python railway_dari_bot/connect_youtube.py")
         return
 
     encoded = base64.b64encode(buf.getvalue()).decode("ascii")

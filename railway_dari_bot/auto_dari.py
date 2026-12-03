@@ -5,8 +5,8 @@ auto_dari.py — بوت يومي مستقل لـ Railway (Cron).
 يقوم بالتسلسل التالي مرة واحدة ثم ينطفئ:
   1. فك حزمة التوكنات/الأسرار (TOKENS_BUNDLE) إلى أماكنها على الـ Volume.
   2. تحميل سنابات حساب ضاري الفلاح (dary_1256).
-  3. دمج الفيديو الطويل فقط (merged_all.mp4) عبر --long-only.
-  4. رفع merged_all.mp4 فقط على القناة المستهدفة مع جدولة النشر.
+  3. دمج الشورتس + الفيديو الطويل (merged_all.mp4) عبر --all.
+  4. رفعها على القناة المستهدفة (CHANNEL_ID) فقط مع جدولة النشر.
   5. حذف كل مجلدات الحساب (merged + not merged) بعد نجاح الرفع.
 
 ملاحظة: هذا الملف لا يلمس أي كود موجود في المشروع — يستدعيه فقط كـ "صندوق أدوات".
@@ -34,9 +34,9 @@ USER_ID = os.environ.get("SNAPSCRAP_USER_ID", "1")
 
 # الجزائر = UTC+1 (بدون توقيت صيفي)
 ALGERIA_TZ = timezone(timedelta(hours=1))
-# ساعة نشر الفيديو الطويل بتوقيت الجزائر (الافتراضي 23:00 نفس اليوم)
-PUBLISH_HOUR_DZ = int(os.environ.get("PUBLISH_HOUR_DZ", "23"))
-PUBLISH_MINUTE_DZ = int(os.environ.get("PUBLISH_MINUTE_DZ", "0"))
+# ساعة نشر الفيديو الطويل بتوقيت الجزائر (الافتراضي 00:30، أي ساعة بعد بدء العملية 23:30)
+PUBLISH_HOUR_DZ = int(os.environ.get("PUBLISH_HOUR_DZ", "0"))
+PUBLISH_MINUTE_DZ = int(os.environ.get("PUBLISH_MINUTE_DZ", "30"))
 # الشورتس: أول واحد ينشر الساعة 8 صباحاً من اليوم التالي، ثم كل 15 دقيقة واحد
 SHORTS_PUBLISH_HOUR_DZ = int(os.environ.get("SHORTS_PUBLISH_HOUR_DZ", "8"))
 SHORTS_PUBLISH_MINUTE_DZ = int(os.environ.get("SHORTS_PUBLISH_MINUTE_DZ", "0"))
@@ -66,8 +66,8 @@ def restore_tokens_bundle():
     يفك TOKENS_BUNDLE (tar.gz مرمّز base64) إلى:
       - stories/tokens/*.json
       - webapp/client_secrets/*.json
-    التوكنات: تُستخرج فقط إن لم تكن موجودة على الـ Volume (للحفاظ على المحدّثة).
-    الأسرار (client_secrets): تُستخرج دائماً (ثابتة وغير موجودة على الـ Volume).
+    كلاهما يُستخرج دائماً: الحزمة هي المصدر، فبعد إعادة ربط القناة يحل التوكن الجديد
+    محل القديم على الـ Volume، وتُمسح حالته القديمة (invalid/cooldown) من token_health.
     """
     bundle = os.environ.get("TOKENS_BUNDLE", "").strip()
     if not bundle:
@@ -81,7 +81,7 @@ def restore_tokens_bundle():
         raw = base64.b64decode(bundle)
         with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
             members = tar.getmembers()
-            extracted_tokens, extracted_secrets = 0, 0
+            extracted_tokens, extracted_secrets = [], 0
             for m in members:
                 if not m.isfile():
                     continue
@@ -90,16 +90,19 @@ def restore_tokens_bundle():
 
                 if name.startswith("tokens/"):
                     dest = TOKENS_DIR / Path(name).name
-                    if dest.exists():
-                        continue  # حافظ على التوكن المحدّث على الـ Volume
                     dest.write_bytes(data)
-                    extracted_tokens += 1
+                    extracted_tokens.append(dest.name)
                 elif name.startswith("client_secrets/"):
                     dest = CLIENT_SECRETS_DIR / Path(name).name
                     dest.write_bytes(data)  # دائماً
                     extracted_secrets += 1
 
-            log(f"✅ تم فك الحزمة: {extracted_tokens} توكن جديد، {extracted_secrets} ملف أسرار.")
+        from webapp.youtube_service import load_token_health, save_token_health
+        health = load_token_health(USER_ID)
+        for n in extracted_tokens:
+            health.pop(n, None)
+        save_token_health(health, USER_ID)
+        log(f"✅ تم فك الحزمة: {len(extracted_tokens)} توكن، {extracted_secrets} ملف أسرار.")
     except Exception as e:
         log(f"❌ فشل فك TOKENS_BUNDLE: {e}")
         raise
