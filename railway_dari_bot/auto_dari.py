@@ -293,12 +293,25 @@ def cleanup_account(date_str):
 
 # ── التسلسل الرئيسي ────────────────────────────────────────────────────────
 def main():
+    destination = os.environ.get("SNAP_UPLOAD_DESTINATION", "youtube")
+    if destination not in ("youtube", "tiktok"):
+        raise SystemExit("SNAP_UPLOAD_DESTINATION must be youtube or tiktok.")
+    tiktok_only = destination == "tiktok"
+    if tiktok_only:
+        from tiktok_upload import TikTokError, access_token, upload_shorts
+
+        try:
+            tiktok_token = access_token()
+        except TikTokError as error:
+            raise SystemExit(str(error)) from None
+
     log("🚀 بدء بوت ضاري الفلاح اليومي")
     log(f"   الحساب: {SNAP_USERNAME} | القناة: {CHANNEL_ID}")
 
     # 0. استرجاع التوكنات + حد خيوط ffmpeg
-    restore_tokens_bundle()
-    ensure_account_config()
+    if not tiktok_only:
+        restore_tokens_bundle()
+        ensure_account_config()
     setup_ffmpeg_thread_limit()
 
     # تاريخ السنابات بتوقيت الجزائر (انظر snap_date_str).
@@ -321,27 +334,38 @@ def main():
         log("❌ فشل التحميل — إيقاف.")
         sys.exit(1)
 
-    # 2. الدمج (الشورتس + الفيديو الطويل) عبر --all
-    merge_ok = run_cmd(
-        [sys.executable, str(REPO_ROOT / "merge_videos.py"), SNAP_USERNAME, date_str, "--all"],
-        "دمج الشورتس + merged_all.mp4",
-    )
+    merge_command = [
+        sys.executable, str(REPO_ROOT / "merge_videos.py"), SNAP_USERNAME, date_str,
+    ]
+    if not tiktok_only:
+        merge_command.append("--all")
+    if not run_cmd(merge_command, "دمج الشورتس" if tiktok_only else "دمج الشورتس والفيديو الطويل"):
+        raise SystemExit("فشل الدمج.")
 
     merged_dir = STORIES_DIR / "merged" / SNAP_USERNAME / date_str
-    merged_all = merged_dir / "merged_all.mp4"
+    shorts_files = sorted(
+        (path for path in merged_dir.glob("merged_*.mp4") if path.stem[7:].isdigit()),
+        key=lambda path: int(path.stem[7:]),
+    )
+    if tiktok_only:
+        if not shorts_files:
+            log("لا توجد شورتس لإرسالها إلى تيك توك.")
+            return
+        for path in shorts_files:
+            if not validate_video(path):
+                raise SystemExit(f"ملف الشورت غير صالح: {path.name}")
+        try:
+            upload_shorts(shorts_files, log, token=tiktok_token)
+        except TikTokError as error:
+            raise SystemExit(str(error)) from None
+        if DELETE_AFTER_UPLOAD:
+            cleanup_account(date_str)
+        return
 
-    # 🛡️ بوابة أمان: لا رفع ولا حذف إلا إذا نجح الدمج وكان الفيديو الطويل سليماً
-    if not merge_ok:
-        log("❌ فشل الدمج (رمز خروج غير صفري) — إيقاف دون رفع أو حذف. المصادر محفوظة لإعادة المحاولة غداً.")
-        sys.exit(1)
-    if not merged_all.exists():
-        log("❌ لم يُنشأ merged_all.mp4 (لا سنابات اليوم؟) — إيقاف دون رفع/حذف.")
-        sys.exit(1)
-    if not validate_video(merged_all):
-        log("❌ الفيديو المدمج تالف أو ناقص (moov مفقود/حجم صغير) — إيقاف دون رفع/حذف. المصادر محفوظة.")
-        sys.exit(1)
-    shorts_files = sorted(p for p in merged_dir.glob("merged_*.mp4") if "merged_all" not in p.name)
-    log(f"✅ تم التحقق: فيديو طويل {round(merged_all.stat().st_size / (1024*1024), 1)} MB + {len(shorts_files)} شورت.")
+    merged_all = merged_dir / "merged_all.mp4"
+    if not merged_all.exists() or not validate_video(merged_all):
+        raise SystemExit("الفيديو الطويل المدمج غير موجود أو غير صالح.")
+    log(f"تم التحقق من الفيديو الطويل. عدد الشورتس: {len(shorts_files)}.")
 
     from webapp.youtube_service import upload_from_folder
 

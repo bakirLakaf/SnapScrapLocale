@@ -91,3 +91,23 @@ GitHub → تبويب **Actions** → **Daily Dari Bot** → **Run workflow**.
 | `seed_tokens.py` | أداة محلية لتجهيز `TOKENS_BUNDLE` |
 | `test_bot.py` | اختبار سريع بدون إنترنت: `python railway_dari_bot/test_bot.py` |
 | `railway.json`, `nixpacks.toml` | إعداد بديل للتشغيل على Railway (غير مستخدم حالياً) |
+
+## رفع الشورتس إلى تيك توك
+
+في تبويب Actions تظهر مهمتان مستقلتان. SnapScrap YouTube يرفع الطويل والشورتس،
+وSnapScrap TikTok Inbox يدمج الشورتس فقط ويرسلها إلى صندوق تيك توك عبر video.upload.
+كلاهما مجدول عند 23:30 بتوقيت الجزائر ويمكن تشغيل كل واحد يدويًا.
+
+لحفظ ربط تيك توك في أسرار GitHub، شغّل من جهازك بعد تسجيل الدخول إلى GitHub CLI:
+
+```powershell
+python "C:\SnapScrapLocale\railway_dari_bot\connect_tiktok.py" --save-github
+```
+
+استخدم بيانات التطبيق من البيئة التي تريد الربط بها. مفاتيح Sandbox مخصصة لاختبار
+الحسابات المدرجة في Target Users. أضف TIKTOK_SECRET_WRITER في Actions Secrets
+بتوكن GitHub محصور بهذا المستودع وله صلاحية Secrets: Read and write لحفظ توكن
+التجديد إذا أعاد تيك توك إصداره. بعدها اضبط TIKTOK_ENABLED=1 في Actions Variables.
+
+لإكمال النشر، افتح الإشعار داخل تيك توك. إذا فشلت دفعة بعد قبول بعض المقاطع،
+افحص الصندوق قبل إعادة التشغيل لتفادي إرسالها مرتين.
