@@ -37,3 +37,13 @@ jobs:
           TOKENS_BUNDLE: ${{ secrets.TOKENS_BUNDLE }}
           FFMPEG_THREADS: '4'
         run: python railway_dari_bot/auto_dari.py
+
+      # إذا فشل التحميل: نرفعو صفحات Snapchat اللي رجعت باش نعرفو السبب
+      - name: Upload debug pages
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snap-debug
+          path: debug/
+          if-no-files-found: ignore
+          retention-days: 3
