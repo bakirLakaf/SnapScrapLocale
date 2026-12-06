@@ -171,7 +171,15 @@ YELLOW = "\033[1;32;40m"
 RED = "\033[31m"
 
 # Modern User-Agent (Chrome on Windows)
-headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36'}
+# ترويسات كاملة كيما متصفح حقيقي — Snapchat يرجّع صفحة فارغة/تحقق للطلبات الناقصة (خاصة من سيرفرات GitHub)
+headers = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+    'Accept-Language': 'en-US,en;q=0.9,ar;q=0.8',
+    'Cache-Control': 'no-cache',
+    'Pragma': 'no-cache',
+    'Upgrade-Insecure-Requests': '1',
+}
 
 # Setup Session with Retries
 retry_strategy = Retry(
@@ -188,34 +196,82 @@ session.mount("http://", adapter)
 base_url = "https://story.snapchat.com/@"
 username = user_input()
 
-mix = base_url + username
+mix = base_url + username  # (قديم — راهو في CANDIDATE_URLS درك)
 print(mix)
 
 
-def get_json():
-	"""Get json from the website"""
+# روابط بديلة: Snapchat بدّل الدومين أكثر من مرة، نجرّبهم بالترتيب
+CANDIDATE_URLS = [
+	f"https://www.snapchat.com/@{username}",
+	f"https://www.snapchat.com/add/{username}",
+	f"https://story.snapchat.com/@{username}",
+]
 
+
+def _extract_next_data(html):
+	"""يستخرج JSON تاع __NEXT_DATA__ من الصفحة، أو None."""
+	soup = BeautifulSoup(html, "html.parser")
+	tag = soup.find("script", id="__NEXT_DATA__")
+	if tag and tag.string:
+		try:
+			return json.loads(tag.string.strip())
+		except json.JSONDecodeError:
+			return None
+	return None
+
+
+def _save_debug(url, r):
+	"""يحفظ الصفحة اللي فشلت باش نشوفو واش رجّع Snapchat بالضبط."""
 	try:
-		r = session.get(mix, headers=headers, timeout=15)
+		debug_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "debug")
+		os.makedirs(debug_dir, exist_ok=True)
+		safe = url.split("//", 1)[-1].replace("/", "_").replace("@", "")
+		path = os.path.join(debug_dir, f"{safe}.html")
+		with open(path, "wb") as f:
+			f.write(r.content)
+		soup = BeautifulSoup(r.content, "html.parser")
+		title = soup.title.string.strip() if soup.title and soup.title.string else "-"
+		print(f"   status={r.status_code} final_url={r.url} size={len(r.content)} title={title!r} -> {path}")
 	except Exception as e:
-		sys.exit(f"{RED} Oh Snap! No connection with Snap! Error: {e}")
+		print(f"   (debug save failed: {e})")
 
-	if not r.ok:
-		sys.exit(f"{RED} Oh Snap! No connection with Snap! Status: {r.status_code}")
 
-	soup = BeautifulSoup(r.content, "html.parser")
-	snaps_data = soup.find(id="__NEXT_DATA__")
-	if not snaps_data:
-		sys.exit(f"{RED} Oh Snap! Could not find data on the page!")
-	
-	snaps = snaps_data.string.strip()
-	data = json.loads(snaps)
+def get_json():
+	"""Get json from the website — يجرّب عدة روابط وعدة محاولات."""
+	attempts = 3
+	for attempt in range(1, attempts + 1):
+		for url in CANDIDATE_URLS:
+			try:
+				r = session.get(url, headers=headers, timeout=20, allow_redirects=True)
+			except Exception as e:
+				print(f"{RED} [{attempt}] {url} -> connection error: {e}")
+				continue
 
-	return data
+			if not r.ok:
+				print(f"{RED} [{attempt}] {url} -> status {r.status_code}")
+				continue
+
+			data = _extract_next_data(r.content)
+			if data and data.get("props", {}).get("pageProps"):
+				print(f"OK: {url}")
+				return data
+
+			print(f"{RED} [{attempt}] {url} -> no __NEXT_DATA__")
+			_save_debug(url, r)
+
+		if attempt < attempts:
+			wait = 10 * attempt
+			print(f"Retrying in {wait}s...")
+			sleep(wait)
+
+	sys.exit(f"{RED} Oh Snap! Could not find data on the page! (check debug/ folder)")
 
 
 def profile_metadata(json_dict):
 	"""Detect public profile, then print bio and bitmoji"""
+	if "userProfile" not in json_dict["props"]["pageProps"]:
+		print(f"Getting posts of: {username} (no profile block)\n")
+		return
 	# if public
 	try:
 		bitmoji = json_dict["props"]["pageProps"]["userProfile"]["publicProfileInfo"]["snapcodeImageUrl"]
