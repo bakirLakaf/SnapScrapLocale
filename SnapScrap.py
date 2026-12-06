@@ -208,16 +208,108 @@ CANDIDATE_URLS = [
 ]
 
 
+def _extract_balanced(text, start):
+	"""يقطع JSON متوازن ([..] ولا {..}) يبدا من start، مع احترام النصوص."""
+	open_ch = text[start]
+	close_ch = "]" if open_ch == "[" else "}"
+	depth = 0
+	in_str = False
+	esc = False
+	for i in range(start, len(text)):
+		c = text[i]
+		if in_str:
+			if esc:
+				esc = False
+			elif c == "\\":
+				esc = True
+			elif c == '"':
+				in_str = False
+			continue
+		if c == '"':
+			in_str = True
+		elif c == open_ch:
+			depth += 1
+		elif c == close_ch:
+			depth -= 1
+			if depth == 0:
+				return text[start:i + 1]
+	return None
+
+
+def _find_key_json(text, key):
+	"""يلقى أول قيمة JSON صالحة للمفتاح key في نص كبير."""
+	needle = f'"{key}":'
+	pos = 0
+	while True:
+		idx = text.find(needle, pos)
+		if idx == -1:
+			return None
+		j = idx + len(needle)
+		while j < len(text) and text[j] in " \t\n":
+			j += 1
+		if j < len(text) and text[j] in "[{":
+			chunk = _extract_balanced(text, j)
+			if chunk:
+				try:
+					return json.loads(chunk)
+				except json.JSONDecodeError:
+					pass
+		pos = idx + 1
+
+
+def _extract_flight_data(html_text):
+	"""
+	الصفحة الجديدة (Next.js App Router) ما فيهاش __NEXT_DATA__،
+	البيانات راهي في سكريبتات self.__next_f.push([1,"..."]).
+	نجمعو النصوص، نفكّو الترميز، ونحوّسو على snapList.
+	"""
+	import re
+	parts = []
+	for m in re.finditer(r'self\.__next_f\.push\(\[\s*\d+\s*,\s*("(?:[^"\\]|\\.)*")\s*\]\)', html_text):
+		try:
+			parts.append(json.loads(m.group(1)))
+		except json.JSONDecodeError:
+			continue
+	# نزيدو الصفحة الخام زادة (ساعات البيانات تكون في سكريبت JSON عادي)
+	blob = "".join(parts) + "\n" + html_text
+
+	page_props = {}
+	snap_list = _find_key_json(blob, "snapList")
+	if isinstance(snap_list, list) and snap_list:
+		page_props["story"] = {"snapList": snap_list}
+	user_profile = _find_key_json(blob, "userProfile")
+	if isinstance(user_profile, dict):
+		page_props["userProfile"] = user_profile
+	highlights = _find_key_json(blob, "curatedHighlights")
+	if isinstance(highlights, list):
+		page_props["curatedHighlights"] = highlights
+
+	# آخر حل: روابط ميديا مباشرة من cdn تاع Snapchat
+	if "story" not in page_props:
+		urls = []
+		for m in re.finditer(r'"mediaUrl"\s*:\s*"(https?:[^"]+)"', blob):
+			u = m.group(1).encode().decode("unicode_escape") if "\\u" in m.group(1) else m.group(1)
+			if u not in urls:
+				urls.append(u)
+		if urls:
+			page_props["story"] = {"snapList": [{"snapUrls": {"mediaUrl": u}} for u in urls]}
+
+	if "story" in page_props or "userProfile" in page_props:
+		return {"props": {"pageProps": page_props}}
+	return None
+
+
 def _extract_next_data(html):
-	"""يستخرج JSON تاع __NEXT_DATA__ من الصفحة، أو None."""
+	"""يستخرج البيانات: أولا __NEXT_DATA__ القديم، وإلا الشكل الجديد."""
 	soup = BeautifulSoup(html, "html.parser")
 	tag = soup.find("script", id="__NEXT_DATA__")
 	if tag and tag.string:
 		try:
 			return json.loads(tag.string.strip())
 		except json.JSONDecodeError:
-			return None
-	return None
+			pass
+	text = html.decode("utf-8", "replace") if isinstance(html, bytes) else html
+	return _extract_flight_data(text)
 
 
 def _save_debug(url, r):
@@ -256,7 +348,7 @@ def get_json():
 				print(f"OK: {url}")
 				return data
 
-			print(f"{RED} [{attempt}] {url} -> no __NEXT_DATA__")
+			print(f"{RED} [{attempt}] {url} -> no story data in page")
 			_save_debug(url, r)
 
 		if attempt < attempts:
@@ -279,8 +371,13 @@ def profile_metadata(json_dict):
 
 	# if not public
 	except KeyError:
-		bitmoji = json_dict["props"]["pageProps"]["userProfile"]["userInfo"]["snapcodeImageUrl"]
-		bio = json_dict["props"]["pageProps"]["userProfile"]["userInfo"]["displayName"]
+		info = json_dict["props"]["pageProps"]["userProfile"].get("userInfo")
+		if not info:
+			# بنية جديدة ما نعرفوهاش — نكمّلو التحميل بلا ما نطيحو
+			print(f"Getting posts of: {username}\n")
+			return
+		bitmoji = info.get("snapcodeImageUrl", "")
+		bio = info.get("displayName", "")
 
 		print(f"{YELLOW}Here is the Bio: \n {bio}\n")
 		print(f"Bitmoji:\n {bitmoji}\n")
