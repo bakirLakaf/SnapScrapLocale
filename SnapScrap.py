@@ -257,6 +257,38 @@ def _find_key_json(text, key):
 		pos = idx + 1
 
 
+def _find_active_story_items(blob):
+	"""يرجّع سنابات الستوري الحالية من الشكل الجديد كقائمة snapList متوافقة مع الكود القديم."""
+	import re
+	for m in re.finditer(r'"playback"\s*:\s*\{\s*"kind"\s*:\s*"story"', blob):
+		start = blob.rfind("{", 0, m.start())
+		if start == -1:
+			continue
+		chunk = _extract_balanced(blob, start)
+		if not chunk:
+			continue
+		try:
+			obj = json.loads(chunk)
+		except json.JSONDecodeError:
+			continue
+		if "tile" in obj:  # highlight قديم — نتخطّاوه
+			continue
+		items = (obj.get("playback", {}).get("sequence", {}) or {}).get("items") or []
+		snaps = []
+		for it in items:
+			src = it.get("src")
+			if not src:
+				continue
+			snaps.append({
+				"snapId": {"value": it.get("id", "")},
+				"snapMediaType": 1 if it.get("kind") == "video" else 0,
+				"snapUrls": {"mediaUrl": src},
+			})
+		if snaps:
+			return snaps
+	return None
+
+
 def _extract_flight_data(html_text):
 	"""
 	الصفحة الجديدة (Next.js App Router) ما فيهاش __NEXT_DATA__،
@@ -274,7 +306,15 @@ def _extract_flight_data(html_text):
 	blob = "".join(parts) + "\n" + html_text
 
 	page_props = {}
-	snap_list = _find_key_json(blob, "snapList")
+
+	# البنية الجديدة (ديسمبر 2026): "playback":{"kind":"story","sequence":{"items":[...]}}
+	# الستوري الحالية = الكتلة اللي ما فيهاش "tile" (اللي فيها tile هي highlights قدام)
+	active_items = _find_active_story_items(blob)
+	if active_items:
+		page_props["story"] = {"snapList": active_items}
+		print(f"Active story found (new format): {len(active_items)} snaps")
+
+	snap_list = None if active_items else _find_key_json(blob, "snapList")
 	if isinstance(snap_list, list) and snap_list:
 		page_props["story"] = {"snapList": snap_list}
 	user_profile = _find_key_json(blob, "userProfile")
