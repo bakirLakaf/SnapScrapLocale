@@ -25,6 +25,18 @@ jobs:
           python-version: '3.11'
           cache: pip
 
+      # سجل الرفع: نرجّعو آخر نسخة باش ما نعاودوش نرفعو نفس المقاطع
+      - name: Restore upload log
+        uses: actions/cache/restore@v4
+        with:
+          path: state/
+          key: upload-log-youtube-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: upload-log-youtube-
+
+      # نتأكدو المجلد كاين باش خطوة الحفظ ما تطيحش
+      - name: Prepare upload log folder
+        run: mkdir -p state && touch state/.keep
+
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
@@ -36,7 +48,18 @@ jobs:
         env:
           TOKENS_BUNDLE: ${{ secrets.TOKENS_BUNDLE }}
           FFMPEG_THREADS: '4'
+          # تقرير تيليغرام في آخر التشغيل (اختياري)
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python railway_dari_bot/auto_dari.py
+
+      # نحفظو السجل حتى إذا طاح التشغيل (باش ما يتعاودش رفع اللي ترفع)
+      - name: Save upload log
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state/
+          key: upload-log-youtube-${{ github.run_id }}-${{ github.run_attempt }}
 
       # إذا فشل التحميل: نرفعو صفحات Snapchat اللي رجعت باش نعرفو السبب
       - name: Upload debug pages
