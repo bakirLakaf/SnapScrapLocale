@@ -56,8 +56,12 @@ TOKENS_DIR = STORIES_DIR / "tokens"
 CLIENT_SECRETS_DIR = REPO_ROOT / "webapp" / "client_secrets"
 
 
+from notify import REPORT  # noqa: E402  تقرير تيليغرام في آخر التشغيل
+
+
 def log(msg):
     print(f"[{datetime.now(ALGERIA_TZ).strftime('%Y-%m-%d %H:%M:%S')} DZ] {msg}", flush=True)
+    REPORT.capture(str(msg))
 
 
 # ── 1. فك حزمة التوكنات من TOKENS_BUNDLE ───────────────────────────────────
@@ -341,6 +345,9 @@ def youtube_upload_logged(destination, sources, merged_dir, date_str, **kwargs):
             path = merged_dir / entry.get("path", "")
             if entry.get("type") == want and entry.get("id") and path.exists() and not ulog.is_done(path):
                 ulog.mark_done(path, date_str, ref=entry["id"])
+                kind = "الطويل" if want == "full" else "شورت"
+                REPORT.add(f"✅ يوتيوب ({kind}): {entry.get('title', path.name)}")
+                REPORT.add(f"🔗 https://youtu.be/{entry['id']}")
 
 
 # ── التسلسل الرئيسي ────────────────────────────────────────────────────────
@@ -379,6 +386,7 @@ def main():
     # نمرّره صراحةً إلى SnapScrap.py (--date) ليطابق مجلّد التحميل مجلّد الدمج،
     # وإلا فعند تجاوز منتصف الليل يختلف تاريخ الحاوية (UTC) عن تاريخ الجزائر.
     date_str = snap_date_str()
+    REPORT.date_str = date_str
     log(f"📅 تاريخ السنابات: {date_str}")
 
     # 1. التحميل
@@ -394,6 +402,9 @@ def main():
     if not ok:
         log("❌ فشل التحميل — إيقاف.")
         sys.exit(1)
+    raw_dir = STORIES_DIR / "not merged" / SNAP_USERNAME / date_str
+    snaps = len(list(raw_dir.glob("*.mp4"))) if raw_dir.is_dir() else 0
+    log(f"📥 تحمّلو {snaps} سنابات.")
 
     merge_command = [
         sys.executable, str(REPO_ROOT / "merge_videos.py"), SNAP_USERNAME, date_str,
@@ -408,6 +419,7 @@ def main():
         (path for path in merged_dir.glob("merged_*.mp4") if path.stem[7:].isdigit()),
         key=lambda path: int(path.stem[7:]),
     )
+    log(f"🎬 تدمجو في {len(shorts_files)} شورتس.")
     if tiktok_only:
         if not shorts_files:
             log("لا توجد شورتس لإرسالها.")
@@ -499,4 +511,16 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    # في آخر كل تشغيل (نجح ولا طاح) نبعثو تقرير لتيليغرام
+    try:
+        main()
+    except SystemExit as stop:
+        failed = stop.code not in (0, None)
+        reason = stop.code if isinstance(stop.code, str) else ""
+        REPORT.send(ok=not failed, reason=reason)
+        raise
+    except Exception as error:
+        REPORT.send(ok=False, reason=f"خطأ غير متوقع: {error}")
+        raise
+    else:
+        REPORT.send(ok=True)
