@@ -291,13 +291,74 @@ def cleanup_account(date_str):
                 pass
 
 
+# ── سجل الرفع (يمنع إعادة الرفع كي تعاود تشغيل الـ workflow) ─────────────────
+def make_sources(date_str):
+    """يرجع دالة: مقطع مدموج → السنابات الخام اللي تصنع منها."""
+    from merge_videos import CHUNK_SIZE
+    from upload_log import chunk_sources
+
+    return chunk_sources(STORIES_DIR / "not merged" / SNAP_USERNAME / date_str, CHUNK_SIZE)
+
+
+def youtube_upload_logged(destination, sources, merged_dir, date_str, **kwargs):
+    """يغلّف upload_from_folder: يفوّت اللي ترفع من قبل، ويسجّل اللي ترفع درك.
+
+    upload_from_folder عندو سجل داخلي (upload_meta.json) يتمسح مع جهاز GitHub،
+    فنعمرولو قبل الرفع المقاطع اللي سجلنا عندنا باش يفوّتهم وحدو.
+    """
+    import json
+
+    from upload_log import UploadLog
+    from webapp.youtube_service import upload_from_folder
+
+    ulog = UploadLog(destination, sources)
+    want = "full" if destination == "youtube_full" else "short"
+    meta_file = merged_dir / "uploaded_youtube" / "upload_meta.json"
+    meta_file.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        history = json.loads(meta_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        history = []
+    candidates = ([merged_dir / "merged_all.mp4"] if want == "full" else
+                  sorted(merged_dir.glob("merged_*.mp4")))
+    for path in candidates:
+        if path.name == "merged_all.mp4" and want == "short":
+            continue
+        if path.exists() and ulog.is_done(path) and not any(h.get("path") == path.name for h in history):
+            log(f"⏭️ {path.name}: ترفع ليوتيوب من قبل، نفوتوه.")
+            # النوع "logged" ما يدخلش في حساب أرقام الأجزاء
+            history.append({"path": path.name, "type": "logged"})
+    meta_file.write_text(json.dumps(history, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        return upload_from_folder(SNAP_USERNAME, date_str, **kwargs)
+    finally:
+        # حتى إذا طاح في النص: نسجّلو كل واحد ترفع
+        try:
+            done = json.loads(meta_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            done = []
+        for entry in done:
+            path = merged_dir / entry.get("path", "")
+            if entry.get("type") == want and entry.get("id") and path.exists() and not ulog.is_done(path):
+                ulog.mark_done(path, date_str, ref=entry["id"])
+
+
 # ── التسلسل الرئيسي ────────────────────────────────────────────────────────
 def main():
     destination = os.environ.get("SNAP_UPLOAD_DESTINATION", "youtube")
-    if destination not in ("youtube", "tiktok"):
-        raise SystemExit("SNAP_UPLOAD_DESTINATION must be youtube or tiktok.")
-    tiktok_only = destination == "tiktok"
-    if tiktok_only:
+    if destination not in ("youtube", "tiktok", "telegram"):
+        raise SystemExit("SNAP_UPLOAD_DESTINATION must be youtube, tiktok or telegram.")
+    telegram_only = destination == "telegram"
+    # تيليغرام كيما تيك توك: شورتس برك، بلا الفيديو الطويل وبلا توكنات يوتيوب
+    tiktok_only = destination in ("tiktok", "telegram")
+    if telegram_only:
+        from telegram_send import TelegramError, send_shorts, settings as telegram_settings
+
+        try:
+            telegram_settings()
+        except TelegramError as error:
+            raise SystemExit(str(error)) from None
+    elif tiktok_only:
         from tiktok_upload import TikTokError, access_token, upload_shorts
 
         try:
@@ -349,15 +410,26 @@ def main():
     )
     if tiktok_only:
         if not shorts_files:
-            log("لا توجد شورتس لإرسالها إلى تيك توك.")
+            log("لا توجد شورتس لإرسالها.")
             return
         for path in shorts_files:
             if not validate_video(path):
                 raise SystemExit(f"ملف الشورت غير صالح: {path.name}")
-        try:
-            upload_shorts(shorts_files, log, token=tiktok_token)
-        except TikTokError as error:
-            raise SystemExit(str(error)) from None
+        from upload_log import UploadLog
+
+        sources = make_sources(date_str)
+        if telegram_only:
+            try:
+                send_shorts(shorts_files, log, name=INFLUENCER_NAME, date_str=date_str,
+                            upload_log=UploadLog("telegram", sources))
+            except TelegramError as error:
+                raise SystemExit(str(error)) from None
+        else:
+            try:
+                upload_shorts(shorts_files, log, token=tiktok_token,
+                              upload_log=UploadLog("tiktok", sources), date_str=date_str)
+            except TikTokError as error:
+                raise SystemExit(str(error)) from None
         if DELETE_AFTER_UPLOAD:
             cleanup_account(date_str)
         return
@@ -367,14 +439,14 @@ def main():
         raise SystemExit("الفيديو الطويل المدمج غير موجود أو غير صالح.")
     log(f"تم التحقق من الفيديو الطويل. عدد الشورتس: {len(shorts_files)}.")
 
-    from webapp.youtube_service import upload_from_folder
+    sources = make_sources(date_str)
 
     # 3أ. رفع الفيديو الطويل (نفس اليوم 23:00)
     long_at, long_dz = compute_publish_at(date_str)
     log(f"⏰ الفيديو الطويل: {long_dz.strftime('%Y-%m-%d %H:%M')} الجزائر ({long_at} UTC)")
     try:
-        result_full = upload_from_folder(
-            SNAP_USERNAME, date_str,
+        result_full = youtube_upload_logged(
+            "youtube_full", sources, merged_dir, date_str,
             privacy="private", upload_type="full", channel_id=CHANNEL_ID,
             publish_at=long_at, user_id=USER_ID,
             progress_callback=lambda m: log(f"   📤 {m}"),
@@ -395,8 +467,8 @@ def main():
         log(f"⏰ الشورتس: من {shorts_dz.strftime('%Y-%m-%d %H:%M')} إلى {last_dz.strftime('%H:%M')} الجزائر "
             f"(كل {SHORTS_INTERVAL_MINUTES} دقيقة)")
         try:
-            result_shorts = upload_from_folder(
-                SNAP_USERNAME, date_str,
+            result_shorts = youtube_upload_logged(
+                "youtube_shorts", sources, merged_dir, date_str,
                 privacy="private", upload_type="shorts", channel_id=CHANNEL_ID,
                 publish_at=shorts_at, user_id=USER_ID,
                 shorts_interval_minutes=SHORTS_INTERVAL_MINUTES,

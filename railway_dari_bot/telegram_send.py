@@ -1,0 +1,104 @@
+"""يبعث الشورتس المدموجة لتيليغرام، كل مقطع مع كتابة تيك توك واجدة للنسخ."""
+import os
+import re
+import time
+
+import requests
+
+API = "https://api.telegram.org/bot{token}/{method}"
+# حد بوتات تيليغرام لرفع الملفات هو 50MB، نخليو هامش صغير
+MAX_BYTES = 49 * 1024 * 1024
+HASHTAGS = os.environ.get(
+    "TELEGRAM_HASHTAGS", "#ضاري_الفلاح #سنابات #Dari #TeamFalcons #fyp")
+
+
+class TelegramError(RuntimeError):
+    pass
+
+
+def settings():
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    missing = [name for name, value in
+               (("TELEGRAM_BOT_TOKEN", token), ("TELEGRAM_CHAT_ID", chat_id)) if not value]
+    if missing:
+        raise TelegramError("إعدادات تيليغرام الناقصة: " + ", ".join(missing))
+    return token, chat_id
+
+
+def call(token, method, *, data=None, files=None):
+    """ينادي Telegram API ويعاود المحاولة كي يطلب تيليغرام الانتظار (429)."""
+    url = API.format(token=token, method=method)
+    for _ in range(5):
+        try:
+            response = requests.post(url, data=data, files=files, timeout=(15, 600))
+        except requests.RequestException:
+            raise TelegramError(f"{method}: تعذّر الاتصال بتيليغرام.") from None
+        try:
+            body = response.json()
+        except ValueError:
+            raise TelegramError(f"{method}: رد غير صالح (HTTP {response.status_code}).") from None
+        if body.get("ok"):
+            return body["result"]
+        retry = body.get("parameters", {}).get("retry_after")
+        if response.status_code == 429 and retry:
+            time.sleep(int(retry) + 1)
+            # نرجعو الملف للبداية قبل ما نعاودو
+            for handle in (files or {}).values():
+                handle.seek(0)
+            continue
+        raise TelegramError(f"{method}: {body.get('description', 'خطأ غير معروف')}")
+    raise TelegramError(f"{method}: تيليغرام رفض بزاف المرات (429).")
+
+
+def caption(name, date_str, part):
+    return f"سنابات {name} | يوم {date_str} | الجزء {part}\n{HASHTAGS}"
+
+
+def run_url():
+    """رابط صفحة التشغيل في GitHub Actions (فيها ملف ZIP تاع المقاطع)."""
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    repo, run_id = os.environ.get("GITHUB_REPOSITORY"), os.environ.get("GITHUB_RUN_ID")
+    return f"{server}/{repo}/actions/runs/{run_id}" if repo and run_id else ""
+
+
+def part_number(path, default):
+    match = re.search(r"merged_(\d+)\.mp4$", path.name)
+    return int(match.group(1)) if match else default
+
+
+def send_shorts(paths, log, *, name, date_str, upload_log=None):
+    token, chat_id = settings()
+    artifact_url = run_url()
+    paths = list(paths)
+    if upload_log:
+        paths = upload_log.pending(paths, log)
+    if not paths:
+        log("ℹ️ كل المقاطع تبعثو لتيليغرام من قبل. ما كان والو جديد.")
+        return 0
+    call(token, "sendMessage", data={
+        "chat_id": chat_id,
+        "text": f"📦 سنابات {name} تاع {date_str}: {len(paths)} مقاطع جايين.",
+    })
+    too_big = []
+    for index, path in enumerate(paths, start=1):
+        part = part_number(path, index)
+        if path.stat().st_size > MAX_BYTES:
+            too_big.append(path.name)
+            log(f"⚠️ {path.name} أكبر من 50MB، ما يتبعثش لتيليغرام.")
+            continue
+        with path.open("rb") as stream:
+            call(token, "sendVideo", data={
+                "chat_id": chat_id,
+                "caption": caption(name, date_str, part),
+                "supports_streaming": "true",
+            }, files={"video": stream})
+        if upload_log:
+            upload_log.mark_done(path, date_str)
+        log(f"✅ تبعث {path.name} لتيليغرام.")
+    if too_big:
+        text = "⚠️ هاذو كبار على تيليغرام: " + "، ".join(too_big)
+        if artifact_url:
+            text += f"\nحمّلهم من هنا (ZIP): {artifact_url}"
+        call(token, "sendMessage", data={"chat_id": chat_id, "text": text})
+    return len(paths) - len(too_big)

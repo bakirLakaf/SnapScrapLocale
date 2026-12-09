@@ -13,6 +13,14 @@ class TikTokError(RuntimeError):
     pass
 
 
+class TikTokLimitError(TikTokError):
+    """تيك توك رفض لأن صندوق الوارد فيه بزاف مقاطع ما تنشرتش."""
+
+
+# أقصى عدد مقاطع نبعثوهم في كل تشغيل (تيك توك يحد عدد المقاطع المعلّقة في الصندوق)
+MAX_PER_RUN = int(os.environ.get("TIKTOK_MAX_PER_RUN", "4"))
+
+
 def request(method, url, label, **kwargs):
     try:
         return requests.request(method, url, timeout=(15, 120), **kwargs)
@@ -27,6 +35,9 @@ def payload(response, label):
         raise TikTokError(f"{label}: رد غير صالح (HTTP {response.status_code}).") from None
     error = body.get("error", {})
     code = error.get("code") if isinstance(error, dict) else error
+    if code == "spam_risk_too_many_pending_share":
+        raise TikTokLimitError(
+            f"{label}: صندوق تيك توك عامر بمقاطع ما تنشرتش. انشرها ولا امسحها من التطبيق.")
     if not response.ok or code not in (None, "ok"):
         raise TikTokError(f"{label}: HTTP {response.status_code}, {code or 'unknown'}.")
     return body
@@ -105,7 +116,26 @@ def upload_short(path, token):
     raise TikTokError(f"{path.name}: تيك توك ما زال يعالج المقطع. افحص التطبيق قبل إعادة الرفع.")
 
 
-def upload_shorts(paths, log, *, token):
+def upload_shorts(paths, log, *, token, upload_log=None, date_str=""):
+    paths = list(paths)
+    if upload_log:
+        paths = upload_log.pending(paths, log)
+    if not paths:
+        log("ℹ️ كل المقاطع تبعثو لتيك توك من قبل. ما كان والو جديد.")
+        return 0
+    if len(paths) > MAX_PER_RUN:
+        log(f"⚠️ {len(paths)} مقاطع، نبعثو غير {MAX_PER_RUN} (حد تيك توك للصندوق).")
+        paths = paths[:MAX_PER_RUN]
+    sent = 0
     for path in paths:
-        upload_short(path, token)
+        try:
+            upload_short(path, token)
+        except TikTokLimitError as error:
+            # ما نطيّحوش التشغيل كامل: نوقفو ونخليو اللي تبعث
+            log(f"⚠️ {error} تبعثو {sent} مقاطع، والباقي توقّف.")
+            return sent
+        sent += 1
+        if upload_log:
+            upload_log.mark_done(path, date_str)
         log(f"✅ أُرسل {path.name} إلى صندوق تيك توك.")
+    return sent
