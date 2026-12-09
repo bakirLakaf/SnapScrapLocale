@@ -1,0 +1,262 @@
+/**
+ * بوت تيليغرام تاع SnapScrap — يخدم على Cloudflare Workers (مجاني، 24/7).
+ *
+ * الأوامر:
+ *   /run      تشعل workflow (تيليغرام ولا يوتيوب)
+ *   /status   واش راهو يخدم درك + آخر نتيجة لكل workflow
+ *   /history  آخر 10 تشغيلات (السجل)
+ *   /cancel   توقف تشغيل راهو يخدم
+ *   /help     قائمة الأوامر
+ *
+ * المتغيرات (Settings ← Variables and Secrets في Cloudflare):
+ *   BOT_TOKEN       توكن البوت من BotFather            (Secret)
+ *   OWNER_CHAT_ID   الرقم تاعك، البوت يجاوب غير عليك   (Secret)
+ *   GITHUB_TOKEN    توكن GitHub بصلاحية Actions        (Secret)
+ *   WEBHOOK_SECRET  كلمة سر عشوائية تحمي الـ webhook   (Secret)
+ *   REPO            bakirLakaf/SnapScrapLocale          (Text)
+ */
+
+const WORKFLOWS = {
+  telegram: { file: "daily_telegram.yml", label: "📨 تيليغرام (الشورتس)" },
+  youtube: { file: "daily_snap.yml", label: "▶️ يوتيوب (الرفع)" },
+};
+
+const COMMANDS = [
+  { command: "run", description: "شعّل workflow" },
+  { command: "status", description: "واش راهو يخدم درك" },
+  { command: "history", description: "آخر 10 تشغيلات" },
+  { command: "cancel", description: "وقّف تشغيل راهو يخدم" },
+  { command: "help", description: "قائمة الأوامر" },
+];
+
+const HELP = [
+  "🤖 بوت SnapScrap",
+  "",
+  "/run — شعّل workflow (تختار تيليغرام ولا يوتيوب)",
+  "/status — واش راهو يخدم درك وآخر نتيجة",
+  "/history — آخر 10 تشغيلات",
+  "/cancel — وقّف تشغيل راهو يخدم",
+  "",
+  "📋 التقرير الكامل تاع كل تشغيل يجيك هنا وحدو كي يكمل.",
+].join("\n");
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    // تركيب الـ webhook مرة وحدة: افتح https://<worker>/setup?key=WEBHOOK_SECRET
+    if (url.pathname === "/setup") {
+      if (url.searchParams.get("key") !== env.WEBHOOK_SECRET) {
+        return new Response("مفتاح غالط", { status: 403 });
+      }
+      return new Response(await setup(env, url.origin), {
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      });
+    }
+
+    if (request.method !== "POST" || url.pathname !== "/webhook") {
+      return new Response("SnapScrap bot ✅");
+    }
+    // نتأكدو بلي الطلب جاي من تيليغرام صح
+    if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.WEBHOOK_SECRET) {
+      return new Response("forbidden", { status: 403 });
+    }
+
+    const update = await request.json();
+    try {
+      await handleUpdate(update, env);
+    } catch (error) {
+      const chatId = update.message?.chat?.id ?? update.callback_query?.message?.chat?.id;
+      if (String(chatId) === String(env.OWNER_CHAT_ID)) {
+        await tg(env, "sendMessage", { chat_id: chatId, text: `❌ خطأ: ${error.message}` });
+      }
+    }
+    // ديما نرجعو 200 باش تيليغرام ما يعاودش يبعث نفس الرسالة
+    return new Response("ok");
+  },
+};
+
+// ── تيليغرام ─────────────────────────────────────────────────────────────
+async function tg(env, method, body) {
+  const response = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json();
+  if (!data.ok) throw new Error(`تيليغرام: ${data.description}`);
+  return data.result;
+}
+
+async function setup(env, origin) {
+  await tg(env, "setWebhook", {
+    url: `${origin}/webhook`,
+    secret_token: env.WEBHOOK_SECRET,
+    allowed_updates: ["message", "callback_query"],
+    drop_pending_updates: true,
+  });
+  await tg(env, "setMyCommands", { commands: COMMANDS });
+  return "✅ الـ webhook تركّب والأوامر تسجّلو. روح لتيليغرام واكتب /help";
+}
+
+// ── GitHub ───────────────────────────────────────────────────────────────
+async function gh(env, path, options = {}) {
+  const response = await fetch(`https://api.github.com/repos/${env.REPO}${path}`, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "snapscrap-telegram-bot",
+      ...(options.body ? { "content-type": "application/json" } : {}),
+    },
+  });
+  if (!response.ok) {
+    let detail = "";
+    try { detail = (await response.json()).message || ""; } catch (_) { /* رد فارغ */ }
+    throw new Error(`GitHub ${response.status}: ${detail}`);
+  }
+  return response.status === 204 || response.status === 202 ? null : response.json();
+}
+
+async function listRuns(env, count) {
+  const data = await gh(env, `/actions/runs?per_page=${count}`);
+  return data.workflow_runs.filter((run) => run.name !== "pages-build-deployment");
+}
+
+// ── معالجة الرسائل ──────────────────────────────────────────────────────
+async function handleUpdate(update, env) {
+  if (update.callback_query) return handleButton(update.callback_query, env);
+
+  const message = update.message;
+  if (!message?.text) return;
+  const chatId = message.chat.id;
+  // البوت يجاوب غير على مولاه
+  if (String(chatId) !== String(env.OWNER_CHAT_ID)) {
+    return tg(env, "sendMessage", { chat_id: chatId, text: "⛔ هذا البوت خاص." });
+  }
+
+  const command = message.text.split(/[\s@]/)[0].toLowerCase();
+  switch (command) {
+    case "/start":
+    case "/help":
+      return send(env, chatId, HELP);
+    case "/run":
+      return send(env, chatId, "واش تحب نشعّل؟", {
+        inline_keyboard: Object.entries(WORKFLOWS).map(([key, wf]) => [
+          { text: wf.label, callback_data: `run:${key}` },
+        ]),
+      });
+    case "/status":
+      return send(env, chatId, await statusText(env));
+    case "/history":
+      return send(env, chatId, await historyText(env));
+    case "/cancel":
+      return cancelMenu(env, chatId);
+    default:
+      return send(env, chatId, "ما فهمتش 🤔\n\n" + HELP);
+  }
+}
+
+async function handleButton(query, env) {
+  const chatId = query.message.chat.id;
+  if (String(chatId) !== String(env.OWNER_CHAT_ID)) return;
+  const [action, value] = query.data.split(":");
+
+  if (action === "run") {
+    const wf = WORKFLOWS[value];
+    // ما نشعلوش زوج مرات نفس الـ workflow في نفس الوقت
+    const running = (await listRuns(env, 20)).find(
+      (run) => run.path?.endsWith(wf.file) && run.status !== "completed",
+    );
+    if (running) {
+      await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "راهو يخدم من قبل" });
+      return send(env, chatId, `⏳ ${wf.label} راهو يخدم درك.\n${running.html_url}`);
+    }
+    await gh(env, `/actions/workflows/${wf.file}/dispatches`, {
+      method: "POST",
+      body: JSON.stringify({ ref: "main" }),
+    });
+    await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "تشعل ✅" });
+    return send(env, chatId,
+      `🚀 تشعل ${wf.label}\nالتقرير يجيك هنا كي يكمل (غالبًا 20 حتى 40 دقيقة).\nتتبّعو بـ /status`);
+  }
+
+  if (action === "cancel") {
+    await gh(env, `/actions/runs/${value}/cancel`, { method: "POST" });
+    await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "توقّف" });
+    return send(env, chatId, "🛑 طلبت التوقيف. يوقف في ثواني.");
+  }
+}
+
+async function cancelMenu(env, chatId) {
+  const running = (await listRuns(env, 20)).filter((run) => run.status !== "completed");
+  if (!running.length) return send(env, chatId, "✅ ما كان حتى تشغيل راهو يخدم.");
+  return send(env, chatId, "واش من تشغيل نوقّف؟", {
+    inline_keyboard: running.map((run) => [
+      { text: `🛑 ${run.name} — ${formatTime(run.created_at)}`, callback_data: `cancel:${run.id}` },
+    ]),
+  });
+}
+
+// ── النصوص ──────────────────────────────────────────────────────────────
+function statusEmoji(run) {
+  if (run.status !== "completed") return "⏳";
+  return { success: "✅", failure: "❌", cancelled: "🛑", skipped: "⏭️" }[run.conclusion] || "⚪";
+}
+
+function statusWord(run) {
+  if (run.status === "queued") return "في الطابور";
+  if (run.status !== "completed") return "راهو يخدم";
+  return {
+    success: "نجح", failure: "طاح", cancelled: "توقّف", skipped: "تفات",
+  }[run.conclusion] || run.conclusion;
+}
+
+function formatTime(iso) {
+  return new Date(iso).toLocaleString("en-GB", {
+    timeZone: "Africa/Algiers", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
+  });
+}
+
+function duration(run) {
+  const start = new Date(run.run_started_at || run.created_at);
+  const end = run.status === "completed" ? new Date(run.updated_at) : new Date();
+  return `${Math.max(1, Math.round((end - start) / 60000))} د`;
+}
+
+function runLine(run) {
+  const how = run.event === "schedule" ? "🕒" : "👆";
+  return `${statusEmoji(run)} ${run.name}\n    ${how} ${formatTime(run.created_at)} · ${statusWord(run)} · ${duration(run)}\n    ${run.html_url}`;
+}
+
+async function statusText(env) {
+  const runs = await listRuns(env, 30);
+  const running = runs.filter((run) => run.status !== "completed");
+  const lines = ["📊 الحالة درك", ""];
+  lines.push(running.length ? "⏳ راهم يخدمو:" : "✅ ما كان حتى تشغيل راهو يخدم.");
+  running.forEach((run) => lines.push(runLine(run)));
+  lines.push("", "🧾 آخر نتيجة لكل workflow:");
+  const seen = new Set();
+  for (const run of runs) {
+    if (run.status !== "completed" || seen.has(run.name)) continue;
+    seen.add(run.name);
+    lines.push(runLine(run));
+  }
+  return lines.join("\n");
+}
+
+async function historyText(env) {
+  const runs = (await listRuns(env, 15)).slice(0, 10);
+  if (!runs.length) return "ما كان حتى تشغيل.";
+  return ["📜 آخر 10 تشغيلات", "🕒 = مبرمج · 👆 = يدوي", "", ...runs.map(runLine)].join("\n");
+}
+
+function send(env, chatId, text, replyMarkup) {
+  return tg(env, "sendMessage", {
+    chat_id: chatId,
+    text: text.slice(0, 4000),
+    disable_web_page_preview: true,
+    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+  });
+}
