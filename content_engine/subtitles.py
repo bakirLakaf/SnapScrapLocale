@@ -30,25 +30,42 @@ def escape(text):
     return (text or "").replace("\\", "/").replace("{", "(").replace("}", ")").replace("\n", " ").strip()
 
 
-def clip_words(timeline, transcripts):
-    """يحوّل كلمات السنابات لوقت المقطع.
+def clip_lines(timeline, transcripts):
+    """جمل المقطع بوقت المقطع: [{start, end, text, words: [[بداية، نهاية، كلمة], ...]}].
 
     timeline: [(snap_idx, start, end, offset)] — offset = وين يبدا الجزء في المقطع.
     """
-    words = []
-    for part_no, (snap_idx, start, end, offset) in enumerate(timeline):
-        for seg_no, seg in enumerate(transcripts.get(snap_idx) or []):
+    lines = []
+    for snap_idx, start, end, offset in timeline:
+        for seg in transcripts.get(snap_idx) or []:
             if seg["end"] < start or seg["start"] > end:
                 continue
+            words = []
             for w in seg.get("words") or []:
                 if w["start"] >= start - 0.05 and w["end"] <= end + 0.05:
                     a = offset + max(0.0, w["start"] - start)
                     b = offset + min(end, w["end"]) - start
                     if b > a:
-                        # (بداية، نهاية، الكلمة، رقم الجملة) — ما نخلطوش جملتين في سطر واحد
-                        words.append((a, b, w["w"], (part_no, seg_no)))
+                        words.append([round(a, 2), round(b, 2), w["w"]])
+            if words:
+                lines.append({"start": words[0][0], "end": words[-1][1],
+                              "text": " ".join(w[2] for w in words), "words": words})
+    lines.sort(key=lambda line: line["start"])
+    return lines
+
+
+def lines_to_words(lines):
+    """(بداية، نهاية، كلمة، رقم الجملة) — رقم الجملة باش ما نخلطوش جملتين في سطر واحد."""
+    words = []
+    for n, line in enumerate(lines):
+        for a, b, w in line["words"]:
+            words.append((a, b, w, n))
     words.sort()
     return words
+
+
+def clip_words(timeline, transcripts):
+    return lines_to_words(clip_lines(timeline, transcripts))
 
 
 def _is_latin(text):
