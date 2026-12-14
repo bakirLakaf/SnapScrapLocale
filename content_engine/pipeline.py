@@ -52,7 +52,7 @@ def caption_text(clip):
     return "\n".join(lines)
 
 
-def build_clips(raw_dir, out_dir, date_str, log=print, is_sent=None):
+def build_clips(raw_dir, out_dir, date_str, log=print, is_sent=None, force=False):
     """يرجّع EngineResult. is_sent(keys) → True إذا المقطع تبعث من قبل (نفوتو المونتاج تاعو)."""
     started = time.time()
     out_dir = Path(out_dir)
@@ -93,7 +93,7 @@ def build_clips(raw_dir, out_dir, date_str, log=print, is_sent=None):
     log(f"📝 الكلام تكتب في {time.time() - t0:.0f} ثانية.")
 
     # 3. الاختيار (نفس الاختيارات إذا عاودنا نفس النهار بنفس السنابات)
-    clips = state.get_picks(date_str, snaps)
+    clips = None if force else state.get_picks(date_str, snaps)
     if clips:
         mode = "saved"
         log("♻️ نفس سنابات التشغيل اللي فات — نستعملو نفس الاختيارات.")

@@ -4,6 +4,11 @@ on:
   # يتشعل كل ليلة 02:00 (الجزائر) من Cloudflare Worker (cloudflare_bot/worker.js)
   # ماشي من GitHub schedule، لأنو يتأخر ساعات. وتقدر تشعلو بيدك من Actions ولا بـ /run.
   workflow_dispatch:
+    inputs:
+      force:
+        description: 'عاود اختار وابعث مقاطع اليوم حتى لو تبعثو من قبل (للتجربة)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -70,6 +75,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           # المونتاج الذكي
           CONTENT_ENGINE: ${{ vars.CONTENT_ENGINE }}
+          FORCE_RESEND: ${{ inputs.force && '1' || '0' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           WHISPER_MODEL: ${{ vars.WHISPER_MODEL }}

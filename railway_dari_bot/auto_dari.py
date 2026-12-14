@@ -51,6 +51,8 @@ FORCE_RELOAD = os.environ.get("FORCE_RELOAD", "0") == "1"
 # المونتاج الذكي (content_engine): بلاصة لصق كل 7 سنابات، يطلّع 4–6 مقاطع مركّبة بعنوان وترجمة.
 # يخدم غير مع تيليغرام. CONTENT_ENGINE=1 في GitHub Variables باش يتشعل، 0 يرجع الدمج القديم.
 CONTENT_ENGINE = os.environ.get("CONTENT_ENGINE", "0").strip() == "1"
+# للتجربة: يعاود يختار ويبعث مقاطع اليوم حتى لو تبعثو من قبل (زر force في Run workflow)
+FORCE_RESEND = os.environ.get("FORCE_RESEND", "0").strip() == "1"
 # أصغر حجم مقبول للفيديو المدمج (أقل من ذلك = تالف/ناقص)
 MIN_VALID_BYTES = 100 * 1024
 
@@ -382,7 +384,10 @@ def send_engine_clips(date_str):
     try:
         from content_engine import build_clips
 
-        result = build_clips(raw_dir, out_dir, date_str, log=log, is_sent=clip_log.keys_done)
+        if FORCE_RESEND:
+            log("🔁 وضع التجربة (force): نعاودو نختارو ونبعثو حتى اللي تبعث من قبل.")
+        result = build_clips(raw_dir, out_dir, date_str, log=log,
+                             is_sent=None if FORCE_RESEND else clip_log.keys_done, force=FORCE_RESEND)
     except Exception as error:
         import traceback
 
@@ -401,7 +406,10 @@ def send_engine_clips(date_str):
         clip_log.keys[clip.video.name] = clip.keys
     try:
         send_shorts([c.video for c in clips], log, name=INFLUENCER_NAME, date_str=date_str,
-                    upload_log=clip_log, mode_note="clips")
+                    upload_log=None if FORCE_RESEND else clip_log, mode_note="clips")
+        if FORCE_RESEND:  # نسجلوهم برك باش التشغيل العادي الجاي ما يعاودش يبعثهم
+            for clip in clips:
+                clip_log.mark_done(clip.video, date_str)
     except TelegramError as error:
         raise SystemExit(str(error)) from None
     return True

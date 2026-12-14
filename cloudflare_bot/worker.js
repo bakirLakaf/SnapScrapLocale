@@ -18,6 +18,8 @@
 
 const WORKFLOWS = {
   telegram: { file: "daily_telegram.yml", label: "📨 تيليغرام (الشورتس)" },
+  // للتجربة: يعاود يختار ويبعث مقاطع اليوم حتى لو تبعثو من قبل (الخانة force في الـ workflow)
+  telegram_force: { file: "daily_telegram.yml", label: "🔁 تيليغرام: عاود ابعث مقاطع اليوم", inputs: { force: "true" } },
   youtube: { file: "daily_snap.yml", label: "▶️ يوتيوب (الرفع)" },
 };
 
@@ -32,7 +34,7 @@ const COMMANDS = [
 const HELP = [
   "🤖 بوت SnapScrap",
   "",
-  "/run — شعّل workflow (تختار تيليغرام ولا يوتيوب)",
+  "/run — شعّل workflow (تيليغرام، يوتيوب، ولا 🔁 عاود ابعث مقاطع اليوم)",
   "/status — واش راهو يخدم درك وآخر نتيجة",
   "/history — آخر 10 تشغيلات",
   "/cancel — وقّف تشغيل راهو يخدم",
@@ -175,7 +177,7 @@ async function handleButton(query, env) {
     }
     await gh(env, `/actions/workflows/${wf.file}/dispatches`, {
       method: "POST",
-      body: JSON.stringify({ ref: "main" }),
+      body: JSON.stringify({ ref: "main", ...(wf.inputs ? { inputs: wf.inputs } : {}) }),
     });
     await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "تشعل ✅" });
     return send(env, chatId,
