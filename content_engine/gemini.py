@@ -63,7 +63,7 @@ def _post(model, parts, schema, temperature):
     )
 
 
-def generate(parts, schema=None, log=print, label="Gemini", temperature=0.6):
+def generate(parts, schema=None, log=print, label="Gemini", temperature=0.6, sticky=True):
     """يبعث الطلب ويرجّع JSON (dict). يطلّع GeminiError إذا كل الموديلات طاحو."""
     global _working_model, _blocked
     if not config.GEMINI_API_KEY:
@@ -71,7 +71,8 @@ def generate(parts, schema=None, log=print, label="Gemini", temperature=0.6):
     if _blocked:
         raise GeminiError(_blocked)
     models = config.GEMINI_MODELS
-    if _working_model:
+    # sticky=False (الاختيار والترجمة): نبداو ديما بأحسن موديل، حتى لو طاح قبل (503 يكون مؤقت)
+    if sticky and _working_model:
         models = [_working_model] + [m for m in models if m != _working_model]
 
     last_error = "ما جرّبنا حتى موديل"
@@ -107,7 +108,7 @@ def generate(parts, schema=None, log=print, label="Gemini", temperature=0.6):
                 use_schema = False      # الموديل ما يقبلش الـ schema → نعاودو بلاه
                 continue
             if status in (429, 500, 503) and attempt < 2:
-                time.sleep(20 * (attempt + 1))
+                time.sleep((8 if status == 503 else 20) * (attempt + 1))
                 continue
             break                       # 404 (موديل ماكانش) / 403 / ... → الموديل الجاي
         log(f"⚠️ {label}: {last_error}")

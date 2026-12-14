@@ -60,6 +60,8 @@ def transcribe(snap, log=print):
     segments, _info = model.transcribe(
         str(snap.path), language="ar", task="transcribe",
         beam_size=config.WHISPER_BEAM, vad_filter=True, word_timestamps=True,
+        # VAD أخف: ما يحيّش الكلام الواطي وسط الضجة (Gemini يصحح من بعد)
+        vad_parameters={"threshold": 0.35, "min_silence_duration_ms": 500, "speech_pad_ms": 300},
         condition_on_previous_text=False, initial_prompt=config.WHISPER_PROMPT,
     )
     result = []

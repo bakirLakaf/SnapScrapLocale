@@ -136,7 +136,7 @@ RESPONSE_SCHEMA = {
 
 
 def call_gemini(prompt, log=print):
-    result = generate([text_part(prompt)], RESPONSE_SCHEMA, log, label="Gemini (الاختيار)")
+    result = generate([text_part(prompt)], RESPONSE_SCHEMA, log, label="Gemini (الاختيار)", sticky=False)
     log(f"🧠 Gemini ({model_name()}) اختار {len(result.get('clips', []))} قصص.")
     return result
 
