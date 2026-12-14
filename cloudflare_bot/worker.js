@@ -2,11 +2,14 @@
  * بوت تيليغرام تاع SnapScrap — يخدم على Cloudflare Workers (مجاني، 24/7).
  *
  * الأوامر:
- *   /run      تشعل workflow (تيليغرام ولا يوتيوب)
+ *   /run      تشعل workflow (تيليغرام، يوتيوب، ولا 🔁 عاود ابعث مقاطع اليوم)
  *   /status   واش راهو يخدم درك + آخر نتيجة لكل workflow
  *   /history  آخر 10 تشغيلات (السجل)
  *   /cancel   توقف تشغيل راهو يخدم
  *   /help     قائمة الأوامر
+ *
+ * التشغيل الليلي: Cron Trigger في Cloudflare (Settings ← Trigger events) بـ `0 1 * * *`
+ * = 02:00 الجزائر. يشعّل يوتيوب + تيليغرام في الوقت بالضبط (GitHub schedule يتأخر ساعات).
  *
  * المتغيرات (Settings ← Variables and Secrets في Cloudflare):
  *   BOT_TOKEN       توكن البوت من BotFather            (Secret)
@@ -19,9 +22,14 @@
 const WORKFLOWS = {
   telegram: { file: "daily_telegram.yml", label: "📨 تيليغرام (الشورتس)" },
   // للتجربة: يعاود يختار ويبعث مقاطع اليوم حتى لو تبعثو من قبل (الخانة force في الـ workflow)
-  telegram_force: { file: "daily_telegram.yml", label: "🔁 تيليغرام: عاود ابعث مقاطع اليوم", inputs: { force: "true" } },
+  telegram_force: {
+    file: "daily_telegram.yml", label: "🔁 تيليغرام: عاود ابعث مقاطع اليوم", inputs: { force: "true" },
+  },
   youtube: { file: "daily_snap.yml", label: "▶️ يوتيوب (الرفع)" },
 };
+
+// اللي يتشعلو وحدهم كل ليلة 02:00 (زر 🔁 يدوي برك، ما يدخلش هنا)
+const NIGHTLY = ["telegram", "youtube"];
 
 const COMMANDS = [
   { command: "run", description: "شعّل workflow" },
@@ -39,10 +47,16 @@ const HELP = [
   "/history — آخر 10 تشغيلات",
   "/cancel — وقّف تشغيل راهو يخدم",
   "",
+  "🌙 كل ليلة 02:00 نشعّل يوتيوب + تيليغرام وحدي.",
   "📋 التقرير الكامل تاع كل تشغيل يجيك هنا وحدو كي يكمل.",
 ].join("\n");
 
 export default {
+  // التشغيل الليلي (Cron Trigger)
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(nightlyRun(env));
+  },
+
   async fetch(request, env) {
     const url = new URL(request.url);
 
@@ -122,8 +136,37 @@ async function gh(env, path, options = {}) {
 }
 
 async function listRuns(env, count) {
-  const data = await gh(env, `/actions/runs?per_page=${count}`);
-  return data.workflow_runs.filter((run) => run.name !== "pages-build-deployment");
+  const data = await gh(env, `/actions/runs?per_page=${Math.max(count, 50)}`);
+  // نوريو غير الـ workflows اللي في WORKFLOWS (نخبّيو Pages والقدام اللي تنحّاو)
+  const files = [...new Set(Object.values(WORKFLOWS).map((wf) => `.github/workflows/${wf.file}`))];
+  return data.workflow_runs.filter((run) => files.includes(run.path));
+}
+
+// ── التشغيل الليلي ──────────────────────────────────────────────────────
+async function dispatch(env, key) {
+  const wf = WORKFLOWS[key];
+  const running = (await listRuns(env, 20)).find(
+    (run) => run.path?.endsWith(wf.file) && run.status !== "completed",
+  );
+  if (running) return `⏳ ${wf.label}: راهو يخدم من قبل، ما شعلتوش مرة أخرى.`;
+  await gh(env, `/actions/workflows/${wf.file}/dispatches`, {
+    method: "POST",
+    body: JSON.stringify({ ref: "main", ...(wf.inputs ? { inputs: wf.inputs } : {}) }),
+  });
+  return `🚀 ${wf.label}: تشعل.`;
+}
+
+async function nightlyRun(env) {
+  const lines = ["🌙 خدمة الليل بدات"];
+  for (const key of NIGHTLY) {
+    try {
+      lines.push(await dispatch(env, key));
+    } catch (error) {
+      lines.push(`❌ ${WORKFLOWS[key].label}: ${error.message}`);
+    }
+  }
+  lines.push("", "📋 التقارير يجيوك هنا كي يكملو.");
+  await send(env, env.OWNER_CHAT_ID, lines.join("\n"));
 }
 
 // ── معالجة الرسائل ──────────────────────────────────────────────────────
@@ -175,13 +218,19 @@ async function handleButton(query, env) {
       await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "راهو يخدم من قبل" });
       return send(env, chatId, `⏳ ${wf.label} راهو يخدم درك.\n${running.html_url}`);
     }
-    await gh(env, `/actions/workflows/${wf.file}/dispatches`, {
-      method: "POST",
-      body: JSON.stringify({ ref: "main", ...(wf.inputs ? { inputs: wf.inputs } : {}) }),
-    });
+    try {
+      await dispatch(env, value);
+    } catch (error) {
+      if (error.message.startsWith("GitHub 404")) {
+        await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "ماهوش في GitHub" });
+        return send(env, chatId,
+          `❌ الملف ${wf.file} ماهوش في GitHub (فرع main).\nزيدو في .github/workflows/ ومن بعد عاود /run`);
+      }
+      throw error;
+    }
     await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "تشعل ✅" });
     return send(env, chatId,
-      `🚀 تشعل ${wf.label}\nالتقرير يجيك هنا كي يكمل (غالبًا 20 حتى 40 دقيقة).\nتتبّعو بـ /status`);
+      `🚀 تشعل ${wf.label}\nالتقرير يجيك هنا كي يكمل (${wf.inputs ? "غالبًا 10 حتى 20 دقيقة" : "غالبًا 20 حتى 60 دقيقة"}).\nتتبّعو بـ /status`);
   }
 
   if (action === "cancel") {
