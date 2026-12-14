@@ -1,0 +1,5 @@
+# المونتاج الذكي (زيادة على requirements.txt تاع المشروع)
+faster-whisper>=1.1.0
+numpy
+requests
+python-dotenv

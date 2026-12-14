@@ -48,6 +48,9 @@ FFMPEG_THREADS = os.environ.get("FFMPEG_THREADS", "2")
 # إعادة تحميل قسرية: تتجاهل سجل التتبّع (download_history.json) وتُعيد تنزيل سنابات
 # اليوم من جديد. مفيدة لإعادة معالجة تاريخ سبق التعامل معه (الافتراضي: معطّل).
 FORCE_RELOAD = os.environ.get("FORCE_RELOAD", "0") == "1"
+# المونتاج الذكي (content_engine): بلاصة لصق كل 7 سنابات، يطلّع 4–6 مقاطع مركّبة بعنوان وترجمة.
+# يخدم غير مع تيليغرام. CONTENT_ENGINE=1 في GitHub Variables باش يتشعل، 0 يرجع الدمج القديم.
+CONTENT_ENGINE = os.environ.get("CONTENT_ENGINE", "0").strip() == "1"
 # أصغر حجم مقبول للفيديو المدمج (أقل من ذلك = تالف/ناقص)
 MIN_VALID_BYTES = 100 * 1024
 
@@ -350,6 +353,60 @@ def youtube_upload_logged(destination, sources, merged_dir, date_str, **kwargs):
                 REPORT.add(f"🔗 https://youtu.be/{entry['id']}")
 
 
+# ── المونتاج الذكي → تيليغرام ──────────────────────────────────────────────
+def send_engine_clips(date_str):
+    """يركّب المقاطع ويبعثهم. يرجّع False إذا المونتاج طاح (باش نرجعو للدمج القديم).
+
+    أخطاء تيليغرام ما ترجّعش False: تطلع كـ SystemExit كيما قبل (المشكل ماشي في المونتاج).
+    """
+    from telegram_send import TelegramError, send_shorts
+    from upload_log import UploadLog
+
+    raw_dir = STORIES_DIR / "not merged" / SNAP_USERNAME / date_str
+    out_dir = STORIES_DIR / "merged" / SNAP_USERNAME / date_str
+
+    class MomentLog(UploadLog):
+        """سجل بالبصمة تاع اللحظة (سناب + من وين لوين) ماشي بالملف: نفس السناب يقدر يعطي زوج مقاطع."""
+
+        def __init__(self, destination):
+            super().__init__(destination, sources=lambda path: [])
+            self.keys = {}
+
+        def hashes(self, path):
+            return self.keys.get(Path(path).name) or super().hashes(path)
+
+        def keys_done(self, keys):
+            return bool(keys) and all(k in self.entries for k in keys)
+
+    clip_log = MomentLog("telegram_clips")
+    try:
+        from content_engine import build_clips
+
+        result = build_clips(raw_dir, out_dir, date_str, log=log, is_sent=clip_log.keys_done)
+    except Exception as error:
+        import traceback
+
+        traceback.print_exc()
+        log(f"❌ المونتاج الذكي طاح: {type(error).__name__}: {error}")
+        return False
+
+    clips = [c for c in result.clips if validate_video(c.video)]
+    if not clips:
+        if result.skipped:
+            log("ℹ️ كل مقاطع اليوم تبعثو من قبل.")
+            return True
+        log("⚠️ المونتاج الذكي ما طلّع حتى مقطع صالح.")
+        return False
+    for clip in clips:
+        clip_log.keys[clip.video.name] = clip.keys
+    try:
+        send_shorts([c.video for c in clips], log, name=INFLUENCER_NAME, date_str=date_str,
+                    upload_log=clip_log, mode_note="clips")
+    except TelegramError as error:
+        raise SystemExit(str(error)) from None
+    return True
+
+
 # ── التسلسل الرئيسي ────────────────────────────────────────────────────────
 def main():
     destination = os.environ.get("SNAP_UPLOAD_DESTINATION", "youtube")
@@ -405,6 +462,14 @@ def main():
     raw_dir = STORIES_DIR / "not merged" / SNAP_USERNAME / date_str
     snaps = len(list(raw_dir.glob("*.mp4"))) if raw_dir.is_dir() else 0
     log(f"📥 تحمّلو {snaps} سنابات.")
+
+    if telegram_only and CONTENT_ENGINE:
+        log("🧠 المونتاج الذكي مشعول (CONTENT_ENGINE=1).")
+        if send_engine_clips(date_str):
+            if DELETE_AFTER_UPLOAD:
+                cleanup_account(date_str)
+            return
+        log("⚠️ نرجعو للدمج القديم (كل 7 سنابات) باش النهار ما يروحش.")
 
     merge_command = [
         sys.executable, str(REPO_ROOT / "merge_videos.py"), SNAP_USERNAME, date_str,

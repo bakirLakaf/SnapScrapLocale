@@ -55,6 +55,16 @@ def caption(name, date_str, part):
     return f"سنابات {name} | يوم {date_str} | الجزء {part}\n{HASHTAGS}"
 
 
+def video_caption(path, name, date_str, part):
+    """إذا كاين ملف .txt بنفس الاسم (المونتاج الذكي يكتبو) ناخذو الوصف منو، وإلا القالب القديم."""
+    sidecar = path.with_suffix(".txt")
+    if sidecar.exists():
+        text = sidecar.read_text(encoding="utf-8").strip()
+        if text:
+            return text[:1000]  # حد تيليغرام 1024 حرف
+    return caption(name, date_str, part)
+
+
 def run_url():
     """رابط صفحة التشغيل في GitHub Actions (فيها ملف ZIP تاع المقاطع)."""
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
@@ -67,7 +77,7 @@ def part_number(path, default):
     return int(match.group(1)) if match else default
 
 
-def send_shorts(paths, log, *, name, date_str, upload_log=None):
+def send_shorts(paths, log, *, name, date_str, upload_log=None, mode_note=""):
     token, chat_id = settings()
     artifact_url = run_url()
     paths = list(paths)
@@ -76,10 +86,13 @@ def send_shorts(paths, log, *, name, date_str, upload_log=None):
     if not paths:
         log("ℹ️ كل المقاطع تبعثو لتيليغرام من قبل. ما كان والو جديد.")
         return 0
-    call(token, "sendMessage", data={
-        "chat_id": chat_id,
-        "text": f"📦 سنابات {name} تاع {date_str}: {len(paths)} مقاطع جايين.",
-    })
+    intro = f"📦 سنابات {name} تاع {date_str}: {len(paths)} مقاطع جايين."
+    if mode_note == "clips":
+        intro += ("\n🎬 مقاطع مركّبة (عنوان + ترجمة). الوصف تاع كل مقطع مكتوب تحتو."
+                  "\n⏰ انشرهم بفارق 3 ساعات على الأقل، ماشي كامل في خطرة.")
+        if artifact_url:
+            intro += f"\n📦 الفيديوهات + ملفات الوصف (.txt) لـ tiktok_uploader في ZIP هنا: {artifact_url}"
+    call(token, "sendMessage", data={"chat_id": chat_id, "text": intro})
     too_big = []
     for index, path in enumerate(paths, start=1):
         part = part_number(path, index)
@@ -90,7 +103,7 @@ def send_shorts(paths, log, *, name, date_str, upload_log=None):
         with path.open("rb") as stream:
             call(token, "sendVideo", data={
                 "chat_id": chat_id,
-                "caption": caption(name, date_str, part),
+                "caption": video_caption(path, name, date_str, part),
                 "supports_streaming": "true",
             }, files={"video": stream})
         if upload_log:
