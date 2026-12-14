@@ -11,7 +11,7 @@ from .pick import pick_clips
 from .render import render_clip
 from .snaps import list_snaps, loudness_curve
 from .state import State
-from .correct import correct_lines
+from .correct import build_context, correct_lines
 from .subtitles import build_ass, clip_lines, lines_to_words
 from .vision import caption_groups, describe_snaps
 
@@ -147,7 +147,8 @@ def build_clips(raw_dir, out_dir, date_str, log=print, is_sent=None):
         # الترجمة: Whisper (التوقيت) + Gemini يسمع الصوت ويصحح الكلمات
         lines = clip_lines(timeline, transcripts)
         lines = correct_lines(segments, lines, state, "|".join(keys) + ("#hook" if clip.hook else ""),
-                              work, log)
+                              work, log, context=build_context(clip, by_idx, transcripts, state),
+                              duration=offset)
         ass = work / f"clip_{number:02d}.ass"
         ass.write_text(
             build_ass(offset, clip.title, f"{config.SERIES_NAME} • الحلقة {episode}",

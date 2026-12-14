@@ -51,9 +51,12 @@ def render_clip(segments, ass_path, out_path, log=print):
         concat_in.append(f"[v{k}][a{k}]")
 
     n = len(segments)
-    # مقطع طويل → جودة أقل شوية باش يبقى تحت 50MB (حد تيليغرام)
+    # مقطع طويل → جودة أقل شوية + سقف للـ bitrate باش يبقى تحت 50MB (حد تيليغرام)
     total = sum(end - start for _snap, start, end, _hook in segments)
     crf = config.VIDEO_CRF + (2 if total > 60 else 0)
+    # 0.8 = هامش: x264 ساعات يفوت الـ maxrate شوية
+    maxrate = int(config.MAX_FILE_MB * 8 * 1000 * 0.8 / max(total, 1.0)) - 160  # kbit/s للفيديو
+    maxrate = max(800, min(maxrate, 8000))
     # الترجمة: نستعملو اسم الملف برك (FFmpeg يخدم من نفس المجلد) باش مسارات ويندوز ما تخربش الفلتر
     ass_arg = f"ass={ass_path.name}"
     if config.FONTS_DIR:
@@ -67,6 +70,7 @@ def render_clip(segments, ass_path, out_path, log=print):
         "-filter_complex", ";".join(filters),
         "-map", "[vout]", "-map", "[aout]",
         "-c:v", "libx264", "-preset", config.VIDEO_PRESET, "-crf", str(crf),
+        "-maxrate", f"{maxrate}k", "-bufsize", f"{maxrate * 2}k",
         "-threads", str(config.FFMPEG_THREADS),
         "-c:a", "aac", "-b:a", "128k", "-ar", "44100",
         "-movflags", "+faststart", str(out_path.resolve()),
