@@ -51,8 +51,8 @@ WHISPER_PROMPT = env("WHISPER_PROMPT", "سوالف باللهجة السعودي
 # ── المقاطع ───────────────────────────────────────────────────────────────
 MAX_CLIPS = env_int("MAX_CLIPS", 5)
 MIN_CLIP_SEC = env_float("MIN_CLIP_SEC", 12)
-MAX_CLIP_SEC = env_float("MAX_CLIP_SEC", 90)        # القصة تكمل للآخر، حتى لو طويلة شوية
-MAX_PARTS = env_int("MAX_PARTS", 14)                # أكبر عدد سنابات في مقطع واحد
+MAX_CLIP_SEC = env_float("MAX_CLIP_SEC", 180)       # القصة تكمل للآخر (ما نقصّوش البداية)
+MAX_PARTS = env_int("MAX_PARTS", 24)                # أكبر عدد سنابات في مقطع واحد
 HOOK_TEASER = env("HOOK_TEASER", "1") == "1"       # يعرض الذروة في أول ثانيتين
 MIN_SCORE = env_float("MIN_SCORE", 5)              # Gemini يعطي نقطة من 10، تحتها ما نديروش المقطع
 
@@ -66,6 +66,7 @@ SHOW_CREDIT = env("SHOW_CREDIT", "0") == "1"
 # ── الفيديو ───────────────────────────────────────────────────────────────
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
 VIDEO_CRF = env_int("CLIP_CRF", 21)
+MAX_FILE_MB = env_float("MAX_FILE_MB", 45)  # حد تيليغرام 50MB → نخليو هامش
 VIDEO_PRESET = env("CLIP_PRESET", "veryfast")
 FFMPEG_THREADS = env("FFMPEG_THREADS", "2")
 
