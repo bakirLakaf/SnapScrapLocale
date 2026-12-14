@@ -11,7 +11,9 @@ from .pick import pick_clips
 from .render import render_clip
 from .snaps import list_snaps, loudness_curve
 from .state import State
-from .subtitles import build_ass, clip_words
+from .correct import correct_lines
+from .subtitles import build_ass, clip_lines, lines_to_words
+from .vision import caption_groups, describe_snaps
 
 
 @dataclass
@@ -96,7 +98,19 @@ def build_clips(raw_dir, out_dir, date_str, log=print, is_sent=None):
         mode = "saved"
         log("♻️ نفس سنابات التشغيل اللي فات — نستعملو نفس الاختيارات.")
     else:
-        clips, mode = pick_clips(snaps, transcripts, curves, log)
+        # 3أ. الكتابة اللي فوق كل سناب → السنابات اللي عندهم نفس الكتابة = نفس القصة
+        vision, groups = {}, {}
+        if config.GEMINI_API_KEY:
+            t1 = time.time()
+            try:
+                vision = describe_snaps(snaps, state, log)
+                groups = caption_groups(snaps, vision)
+            except Exception as error:
+                log(f"⚠️ قراية الكتابة في السنابات طاحت ({type(error).__name__}: {error}).")
+            captioned = sum(1 for v in vision.values() if v.get("caption"))
+            stories = len({g for g in groups.values() if g is not None})
+            log(f"👁️ {captioned} سنابات فيهم كتابة → {stories} قصص ({time.time() - t1:.0f} ثانية).")
+        clips, mode = pick_clips(snaps, transcripts, curves, log, vision=vision, groups=groups)
         if mode == "gemini":  # الاختيار الأوتوماتيكي يعطي نفس النتيجة وحدو، ما يحتاجش يتحفظ
             state.save_picks(date_str, clips, snaps)
     state.save()
@@ -130,11 +144,15 @@ def build_clips(raw_dir, out_dir, date_str, log=print, is_sent=None):
             timeline.append((snap.idx, start, end, offset))
             offset += end - start
 
+        # الترجمة: Whisper (التوقيت) + Gemini يسمع الصوت ويصحح الكلمات
+        lines = clip_lines(timeline, transcripts)
+        lines = correct_lines(segments, lines, state, "|".join(keys) + ("#hook" if clip.hook else ""),
+                              work, log)
         ass = work / f"clip_{number:02d}.ass"
         ass.write_text(
             build_ass(offset, clip.title, f"{config.SERIES_NAME} • الحلقة {episode}",
                       f"Snapchat: {config.SNAP_HANDLE}" if config.SHOW_CREDIT else "",
-                      clip_words(timeline, transcripts)),
+                      lines_to_words(lines)),
             encoding="utf-8",
         )
         video = out_dir / f"clip_{number:02d}.mp4"

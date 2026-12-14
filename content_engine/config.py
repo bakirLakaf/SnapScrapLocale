@@ -37,18 +37,22 @@ GEMINI_API_KEY = env("GEMINI_API_KEY")
 # نجرّبو الموديلات بالترتيب: إذا واحد ماهوش متوفر ولا خلص الحد المجاني نروحو للي بعدو
 _DEFAULT_MODELS = ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash"]
 GEMINI_MODELS = list(dict.fromkeys([m for m in [env("GEMINI_MODEL")] + _DEFAULT_MODELS if m]))
+GEMINI_INTERVAL = env_float("GEMINI_INTERVAL", 5)   # ثواني بين طلب وطلب (الحد المجاني في الدقيقة)
+VISION_BATCH = env_int("VISION_BATCH", 30)          # كم صورة سناب في طلب واحد
+FIX_SUBS = env("FIX_SUBS", "1") == "1"              # Gemini يسمع الصوت ويصحح الترجمة
 
 # ── Whisper (الكلام ← نص) ─────────────────────────────────────────────────
 WHISPER_MODEL = env("WHISPER_MODEL", "medium")      # small أسرع، medium أدق للهجة
 WHISPER_DEVICE = env("WHISPER_DEVICE", "auto")      # auto / cpu / cuda
 WHISPER_COMPUTE = env("WHISPER_COMPUTE", "int8")    # int8 مليح للـ CPU
-WHISPER_BEAM = env_int("WHISPER_BEAM", 3)
+WHISPER_BEAM = env_int("WHISPER_BEAM", 1)  # 1 = أسرع بزاف. Gemini يصحح الترجمة من بعد
 WHISPER_PROMPT = env("WHISPER_PROMPT", "سوالف باللهجة السعودية بين ضاري وربعه في الخيمة.")
 
 # ── المقاطع ───────────────────────────────────────────────────────────────
 MAX_CLIPS = env_int("MAX_CLIPS", 5)
-MIN_CLIP_SEC = env_float("MIN_CLIP_SEC", 10)
-MAX_CLIP_SEC = env_float("MAX_CLIP_SEC", 50)
+MIN_CLIP_SEC = env_float("MIN_CLIP_SEC", 12)
+MAX_CLIP_SEC = env_float("MAX_CLIP_SEC", 90)        # القصة تكمل للآخر، حتى لو طويلة شوية
+MAX_PARTS = env_int("MAX_PARTS", 14)                # أكبر عدد سنابات في مقطع واحد
 HOOK_TEASER = env("HOOK_TEASER", "1") == "1"       # يعرض الذروة في أول ثانيتين
 MIN_SCORE = env_float("MIN_SCORE", 5)              # Gemini يعطي نقطة من 10، تحتها ما نديروش المقطع
 

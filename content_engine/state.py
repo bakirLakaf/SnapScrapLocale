@@ -1,6 +1,8 @@
 """الحالة بين التشغيلات (مجلد state/ يتحفظ في كاش GitHub Actions):
 
 - transcripts/<بصمة>.json : كلام كل سناب (إذا عاودت التشغيل ما نعاودوش Whisper).
+- vision/<بصمة>.json      : الكتابة اللي فوق السناب + وصف المشهد (Gemini).
+- subs/<مقطع>.json        : الترجمة المصححة تاع كل مقطع (Gemini).
 - state.json → picks      : اختيارات كل نهار (إعادة التشغيل تعطي نفس المقاطع → ما يتعاودش الإرسال).
 - state.json → episodes   : رقم الحلقة تاع كل مقطع (يبقى ثابت ويطلع مع كل مقطع جديد).
 """
@@ -13,6 +15,7 @@ from .pick import Clip, Part
 
 KEEP_DAYS = 10
 KEEP_PICK_DATES = 10
+PICKS_VERSION = 2  # 2 = سنابات كاملة + قصص بالكتابة
 
 
 class State:
@@ -28,20 +31,31 @@ class State:
         self.data.setdefault("episodes", {})
         self.data.setdefault("picks", {})
 
-    # ── الكلام ──
-    def get_transcript(self, sha):
+    # ── كاش عام: transcripts (الكلام)، vision (الكتابة في السناب)، subs (الترجمة المصححة) ──
+    def get_cached(self, kind, key):
         try:
-            return json.loads((self.tdir / f"{sha}.json").read_text(encoding="utf-8"))
+            return json.loads((self.root / kind / f"{key}.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
 
+    def save_cached(self, kind, key, data):
+        folder = self.root / kind
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{key}.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    def get_transcript(self, sha):
+        return self.get_cached("transcripts", sha)
+
     def save_transcript(self, sha, segments):
-        self.tdir.mkdir(parents=True, exist_ok=True)
-        (self.tdir / f"{sha}.json").write_text(json.dumps(segments, ensure_ascii=False), encoding="utf-8")
+        self.save_cached("transcripts", sha, segments)
 
     # ── الاختيارات ──
     def get_picks(self, date_str, snaps):
         saved = self.data["picks"].get(date_str)
+        # اختيارات النسخة القديمة (قص في نص السناب) ما نعاودوش نستعملوها
+        if not isinstance(saved, dict) or saved.get("v") != PICKS_VERSION:
+            return None
+        saved = saved.get("clips")
         if not saved:
             return None
         by_sha = {s.sha: s.idx for s in snaps}
@@ -75,7 +89,7 @@ class State:
             data["parts"] = [part(p) for p in clip.parts]
             data["hook"] = part(clip.hook)
             items.append(data)
-        self.data["picks"][date_str] = items
+        self.data["picks"][date_str] = {"v": PICKS_VERSION, "clips": items}
 
     # ── رقم الحلقة ──
     def episode_for(self, key):
@@ -101,9 +115,12 @@ class State:
         if len(episodes) > 500:
             for key in sorted(episodes, key=episodes.get)[:-500]:
                 del episodes[key]
-        if self.tdir.is_dir():
-            limit = time.time() - KEEP_DAYS * 86400
-            for path in self.tdir.glob("*.json"):
+        limit = time.time() - KEEP_DAYS * 86400
+        for kind in ("transcripts", "vision", "subs"):
+            folder = self.root / kind
+            if not folder.is_dir():
+                continue
+            for path in folder.glob("*.json"):
                 try:
                     if path.stat().st_mtime < limit:
                         path.unlink()
