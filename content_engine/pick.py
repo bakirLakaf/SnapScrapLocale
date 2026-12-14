@@ -52,6 +52,9 @@ class Clip:
         return Clip(parts=parts, hook=hook, **fields)
 
 
+MAX_PARTS = 6  # السنابات قصيرة (~10 ثواني) → الموقف يقدر يمتد على عدة سنابات
+
+
 class GeminiError(RuntimeError):
     pass
 
@@ -83,7 +86,7 @@ def build_prompt(snaps, transcripts, curves):
 القواعد:
 1. كل مقطع = موقف واحد يفهمه شخص غريب ما يعرفهم: بداية قصيرة + ذروة (ضحكة، مقلب، رد فعل، جملة قوية).
 2. المدة الكلية للمقطع بين {int(config.MIN_CLIP_SEC)} و {int(config.MAX_CLIP_SEC)} ثانية.
-3. المقطع يتكون من جزء واحد إلى 3 أجزاء (parts) لنفس الموقف، من نفس السناب أو سنابات متتالية، بالترتيب.
+3. المقطع يتكون من جزء واحد إلى 6 أجزاء (parts) لنفس الموقف، من نفس السناب أو سنابات متتالية، بالترتيب. السنابات غالباً قصيرة (5 إلى 15 ثانية)، فالموقف الواحد كثير يمتد على عدة سنابات ورا بعض.
 4. ابدأ قبل الذروة بثواني قليلة، لا تبدأ بكلام فاضي، واقطع بعد الذروة مباشرة.
 5. لا تكرر نفس اللحظة في مقطعين.
 6. title: عنوان باللهجة السعودية من 3 إلى 9 كلمات يشرح الموقف بصدق ويشوّق. بالحروف العربية فقط (بدون كلمات إنجليزية) وبدون إيموجي. بدون كذب أو مبالغة ما صارت. بدون إساءة أو سخرية جارحة من أحد.
@@ -261,7 +264,7 @@ def validate(raw, snaps):
     snaps_by_idx = {s.idx: s for s in snaps}
     clips = []
     for item in (raw or {}).get("clips", []):
-        parts = [p for p in (_clamp_part(r, snaps_by_idx) for r in item.get("parts") or []) if p][:3]
+        parts = [p for p in (_clamp_part(r, snaps_by_idx) for r in item.get("parts") or []) if p][:MAX_PARTS]
         if not parts:
             continue
         # نقصّو من الآخر إذا طال بزاف
@@ -316,6 +319,9 @@ def _segment_bounds(segs, t, side):
 
 
 def fallback_pick(snaps, transcripts, curves):
+    """بلا Gemini: نختارو السنابات اللي فيها أعلى صوت وأكثر كلام، ونكمّلو بالسنابات اللي بعدها
+    (السنابات قصيرة) حتى يولي المقطع ~25 ثانية."""
+    by_idx = {s.idx: s for s in snaps}
     scored = []
     for snap in snaps:
         curve = curves.get(snap.idx) or []
@@ -329,26 +335,48 @@ def fallback_pick(snaps, transcripts, curves):
         scored.append((top + 8 * speech, snap))
     scored.sort(key=lambda x: x[0], reverse=True)
 
-    clips = []
-    for rank, (_raw, snap) in enumerate(scored[: config.MAX_CLIPS]):
-        score = max(1, 8 - rank)  # ترتيب برك (ماشي تقييم حقيقي كيما Gemini)
+    target = min(config.MAX_CLIP_SEC, max(config.MIN_CLIP_SEC, 25))
+    used, clips = set(), []
+    for _raw, snap in scored:
+        if len(clips) >= config.MAX_CLIPS:
+            break
+        if snap.idx in used:
+            continue
         curve = curves[snap.idx]
         peak = max(range(len(curve)), key=lambda i: curve[i]) * LOUD_STEP
         segs = transcripts.get(snap.idx) or []
-        target = min(config.MAX_CLIP_SEC, max(config.MIN_CLIP_SEC, 25))
-        start = max(0.0, peak - target * 0.7)
-        end = min(snap.duration, start + target)
-        start = max(0.0, min(start, end - config.MIN_CLIP_SEC))
-        start, end = _segment_bounds(segs, start, "start"), _segment_bounds(segs, end, "end")
-        if end - start < config.MIN_CLIP_SEC:
+
+        if snap.duration >= target:
+            # سناب طويل: نقصّو نافذة حول أعلى صوت
+            start = max(0.0, peak - target * 0.7)
+            end = min(snap.duration, start + target)
+            start = max(0.0, min(start, end - config.MIN_CLIP_SEC))
+            start, end = _segment_bounds(segs, start, "start"), _segment_bounds(segs, end, "end")
+            parts = [Part(snap.idx, round(start, 2), round(end, 2))]
+        else:
+            # سناب قصير: نبداو بالسناب اللي قبلو (السياق) ونكمّلو بالجايين
+            first = snap.idx - 1 if (snap.idx - 1 in by_idx and snap.idx - 1 not in used) else snap.idx
+            parts, total, j = [], 0.0, first
+            while j in by_idx and j not in used and total < target and len(parts) < MAX_PARTS:
+                parts.append(Part(j, 0.0, round(by_idx[j].duration, 2)))
+                total += by_idx[j].duration
+                j += 1
+        if sum(p.length for p in parts) < config.MIN_CLIP_SEC:
             continue
+        used.update(p.snap for p in parts)
+
         hook = None
-        if config.HOOK_TEASER and start + 1 < peak < end - 1:
-            hook = Part(snap.idx, round(max(start, peak - 1.0), 2), round(min(end, peak + 1.5), 2))
+        if config.HOOK_TEASER:
+            h_start = max(0.0, peak - 1.0)
+            h_end = min(snap.duration, peak + 1.5)
+            candidate = Part(snap.idx, round(h_start, 2), round(h_end, 2))
+            inside = any(p.snap == snap.idx and p.start <= h_start and h_end <= p.end for p in parts)
+            if inside and candidate.length >= 1.0:
+                hook = candidate
         clips.append(Clip(
             title="", caption=f"من سنابات {config.INFLUENCER_NAME} 😂", hashtags=[],
-            parts=[Part(snap.idx, round(start, 2), round(end, 2))], hook=hook,
-            score=score, reason="اختيار أوتوماتيكي: أعلى صوت وأكثر كلام", source="auto",
+            parts=parts, hook=hook, score=max(1, 8 - len(clips)),
+            reason="اختيار أوتوماتيكي: أعلى صوت وأكثر كلام", source="auto",
         ))
     return clips
 
