@@ -85,6 +85,16 @@ jobs:
           path: state/
           key: upload-log-telegram-${{ github.run_id }}-${{ github.run_attempt }}
 
+      # إذا طاح التحميل: نحفظو الصفحة اللي رجّعها Snapchat باش نعرفو واش صرا
+      - name: Upload debug pages
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snap-debug
+          path: debug/
+          if-no-files-found: ignore
+          retention-days: 3
+
       # نسخة احتياطية: كل الشورتس ZIP في صفحة التشغيل لمدة 3 أيام
       - name: Save shorts as artifact
         if: always()
