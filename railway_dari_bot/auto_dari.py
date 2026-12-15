@@ -53,6 +53,8 @@ FORCE_RELOAD = os.environ.get("FORCE_RELOAD", "0") == "1"
 CONTENT_ENGINE = os.environ.get("CONTENT_ENGINE", "0").strip() == "1"
 # للتجربة: يعاود يختار ويبعث مقاطع اليوم حتى لو تبعثو من قبل (زر force في Run workflow)
 FORCE_RESEND = os.environ.get("FORCE_RESEND", "0").strip() == "1"
+# مقاطع المونتاج الذكي تروح زادة لصندوق تيك توك (Inbox API) — TIKTOK_ENABLED=1 في GitHub Variables
+TIKTOK_UPLOAD = os.environ.get("TIKTOK_UPLOAD", "0").strip() == "1"
 # أصغر حجم مقبول للفيديو المدمج (أقل من ذلك = تالف/ناقص)
 MIN_VALID_BYTES = 100 * 1024
 
@@ -355,22 +357,13 @@ def youtube_upload_logged(destination, sources, merged_dir, date_str, **kwargs):
                 REPORT.add(f"🔗 https://youtu.be/{entry['id']}")
 
 
-# ── المونتاج الذكي → تيليغرام ──────────────────────────────────────────────
-def send_engine_clips(date_str):
-    """يركّب المقاطع ويبعثهم. يرجّع False إذا المونتاج طاح (باش نرجعو للدمج القديم).
-
-    أخطاء تيليغرام ما ترجّعش False: تطلع كـ SystemExit كيما قبل (المشكل ماشي في المونتاج).
-    """
-    from telegram_send import TelegramError, send_shorts
+# ── المونتاج الذكي → تيليغرام (+ صندوق تيك توك) ────────────────────────────
+def moment_log(destination):
+    """سجل بالبصمة تاع اللحظة (سناب + من وين لوين) ماشي بالملف: نفس السناب يقدر يعطي زوج مقاطع."""
     from upload_log import UploadLog
 
-    raw_dir = STORIES_DIR / "not merged" / SNAP_USERNAME / date_str
-    out_dir = STORIES_DIR / "merged" / SNAP_USERNAME / date_str
-
     class MomentLog(UploadLog):
-        """سجل بالبصمة تاع اللحظة (سناب + من وين لوين) ماشي بالملف: نفس السناب يقدر يعطي زوج مقاطع."""
-
-        def __init__(self, destination):
+        def __init__(self):
             super().__init__(destination, sources=lambda path: [])
             self.keys = {}
 
@@ -380,7 +373,42 @@ def send_engine_clips(date_str):
         def keys_done(self, keys):
             return bool(keys) and all(k in self.entries for k in keys)
 
-    clip_log = MomentLog("telegram_clips")
+    return MomentLog()
+
+
+def send_clips_to_tiktok(clips, date_str):
+    """يبعث المقاطع لصندوق تيك توك (Inbox): توصل للتطبيق كمسودات، وأنت تضغط نشر.
+
+    أقوى المقاطع أولاً (حتى TIKTOK_MAX_PER_RUN=4، حد تيك توك للمقاطع المعلّقة).
+    أخطاء تيك توك ما تطيّحش التشغيل: تيليغرام راهو وصل من قبل.
+    """
+    from tiktok_upload import TikTokError, access_token, upload_shorts
+
+    tiktok_log = moment_log("tiktok_clips")  # بعد تيليغرام باش يقرا السجل الجديد
+    for clip in clips:
+        tiktok_log.keys[clip.video.name] = clip.keys
+    try:
+        token = access_token()
+        sent = upload_shorts([c.video for c in clips], log, token=token,
+                             upload_log=tiktok_log, date_str=date_str)
+    except TikTokError as error:
+        log(f"⚠️ تيك توك: {error}")
+        return
+    if sent:
+        REPORT.add(f"📲 تيك توك: {sent} مقاطع في الصندوق. افتح التطبيق، الصق الوصف من هنا وانشر.")
+
+
+def send_engine_clips(date_str):
+    """يركّب المقاطع ويبعثهم. يرجّع False إذا المونتاج طاح (باش نرجعو للدمج القديم).
+
+    أخطاء تيليغرام ما ترجّعش False: تطلع كـ SystemExit كيما قبل (المشكل ماشي في المونتاج).
+    """
+    from telegram_send import TelegramError, send_shorts
+
+    raw_dir = STORIES_DIR / "not merged" / SNAP_USERNAME / date_str
+    out_dir = STORIES_DIR / "merged" / SNAP_USERNAME / date_str
+
+    clip_log = moment_log("telegram_clips")
     try:
         from content_engine import build_clips
 
@@ -412,6 +440,8 @@ def send_engine_clips(date_str):
                 clip_log.mark_done(clip.video, date_str)
     except TelegramError as error:
         raise SystemExit(str(error)) from None
+    if TIKTOK_UPLOAD:
+        send_clips_to_tiktok(clips, date_str)
     return True
 
 
