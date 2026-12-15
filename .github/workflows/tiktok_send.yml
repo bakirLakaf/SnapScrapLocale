@@ -1,0 +1,82 @@
+name: SnapScrap TikTok (مقطع واحد)
+
+# يتشعل من زر «📲 ابعثو لتيك توك» تحت المقطع في تيليغرام (بوت Cloudflare).
+# يحمّل المقطع من الـ ZIP تاع التشغيل اللي صنعو، ويبعثو لصندوق تيك توك.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'رقم التشغيل اللي فيه المقطع'
+        required: true
+        type: string
+      clip:
+        description: 'اسم المقطع (clip_01.mp4)'
+        required: true
+        type: string
+      msg:
+        description: 'رقم رسالة الفيديو في تيليغرام (باش نبدّلو الزر)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+# مقطع وحد في المرة (تيك توك ما يحبش بزاف في خطرة)
+concurrency:
+  group: tiktok-send
+  cancel-in-progress: false
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install requests
+        run: pip install requests
+
+      # نفس السجل تاع تيليغرام (باش ما يتبعثش نفس المقطع زوج مرات)
+      - name: Restore upload log
+        uses: actions/cache/restore@v4
+        with:
+          path: state/
+          key: upload-log-telegram-tt-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: upload-log-telegram-
+
+      - name: Prepare upload log folder
+        run: mkdir -p state && touch state/.keep
+
+      - name: Download the clip from its run
+        continue-on-error: true  # إذا الـ ZIP راح، السكربت يقول لك في تيليغرام
+        uses: actions/download-artifact@v4
+        with:
+          name: dari-shorts
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: dl
+
+      - name: Send to TikTok
+        env:
+          CLIP_NAME: ${{ inputs.clip }}
+          SOURCE_RUN_ID: ${{ inputs.run_id }}
+          TG_MESSAGE_ID: ${{ inputs.msg }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
+          TIKTOK_SECRET_WRITER: ${{ secrets.TIKTOK_SECRET_WRITER }}
+        run: python railway_dari_bot/tiktok_send_one.py dl
+
+      - name: Save upload log
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state/
+          key: upload-log-telegram-tt-${{ github.run_id }}-${{ github.run_attempt }}

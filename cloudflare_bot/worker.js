@@ -31,6 +31,9 @@ const WORKFLOWS = {
 // اللي يتشعلو وحدهم كل ليلة 02:00 (زر 🔁 يدوي برك، ما يدخلش هنا)
 const NIGHTLY = ["telegram", "youtube"];
 
+// زر «📲 ابعثو لتيك توك» تحت كل مقطع → يشعل هذا الـ workflow (مقطع واحد)
+const TIKTOK_ONE = { file: "tiktok_send.yml", label: "📲 تيك توك (مقطع واحد)" };
+
 const COMMANDS = [
   { command: "run", description: "شعّل workflow" },
   { command: "status", description: "واش راهو يخدم درك" },
@@ -47,6 +50,7 @@ const HELP = [
   "/history — آخر 10 تشغيلات",
   "/cancel — وقّف تشغيل راهو يخدم",
   "",
+  "📲 تحت كل مقطع زر «ابعثو لتيك توك»: يبعثو لصندوق تيك توك وحدو.",
   "🌙 كل ليلة 02:00 نشعّل يوتيوب + تيليغرام وحدي.",
   "📋 التقرير الكامل تاع كل تشغيل يجيك هنا وحدو كي يكمل.",
 ].join("\n");
@@ -138,7 +142,7 @@ async function gh(env, path, options = {}) {
 async function listRuns(env, count) {
   const data = await gh(env, `/actions/runs?per_page=${Math.max(count, 50)}`);
   // نوريو غير الـ workflows اللي في WORKFLOWS (نخبّيو Pages والقدام اللي تنحّاو)
-  const files = [...new Set(Object.values(WORKFLOWS).map((wf) => `.github/workflows/${wf.file}`))];
+  const files = [...new Set([...Object.values(WORKFLOWS), TIKTOK_ONE].map((wf) => `.github/workflows/${wf.file}`))];
   return data.workflow_runs.filter((run) => files.includes(run.path));
 }
 
@@ -206,7 +210,14 @@ async function handleUpdate(update, env) {
 async function handleButton(query, env) {
   const chatId = query.message.chat.id;
   if (String(chatId) !== String(env.OWNER_CHAT_ID)) return;
-  const [action, value] = query.data.split(":");
+  const [action, value, extra] = query.data.split(":");
+
+  // زر ما يدير والو (مثلاً «✅ وصل لتيك توك»)
+  if (action === "noop") {
+    return tg(env, "answerCallbackQuery", { callback_query_id: query.id });
+  }
+
+  if (action === "tt") return sendClipToTikTok(query, env, value, extra);
 
   if (action === "run") {
     const wf = WORKFLOWS[value];
@@ -238,6 +249,34 @@ async function handleButton(query, env) {
     await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "توقّف" });
     return send(env, chatId, "🛑 طلبت التوقيف. يوقف في ثواني.");
   }
+}
+
+// ── زر «📲 ابعثو لتيك توك» ─────────────────────────────────────────────
+async function sendClipToTikTok(query, env, runId, clip) {
+  const chatId = query.message.chat.id;
+  const messageId = query.message.message_id;
+  if (!/^\d+$/.test(runId || "") || !/^clip_\d{2}\.mp4$/.test(clip || "")) {
+    return tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "زر غالط" });
+  }
+  try {
+    await gh(env, `/actions/workflows/${TIKTOK_ONE.file}/dispatches`, {
+      method: "POST",
+      body: JSON.stringify({ ref: "main", inputs: { run_id: runId, clip, msg: String(messageId) } }),
+    });
+  } catch (error) {
+    await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "ما خدمش" });
+    const hint = error.message.startsWith("GitHub 404") || error.message.startsWith("GitHub 422")
+      ? `\nالملف ${TIKTOK_ONE.file} ماهوش في GitHub (فرع main). دير Merge للـ PR تاعو.`
+      : "";
+    return send(env, chatId, `❌ ${error.message}${hint}`);
+  }
+  await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "⏳ راهو يتبعث لتيك توك" });
+  // نبدّلو الزر باش تعرف بلي راهو يخدم (الـ workflow يبدّلو ✅ ولا ❌ كي يكمل)
+  return tg(env, "editMessageReplyMarkup", {
+    chat_id: chatId,
+    message_id: messageId,
+    reply_markup: { inline_keyboard: [[{ text: "⏳ راهو يتبعث لتيك توك…", callback_data: "noop" }]] },
+  });
 }
 
 async function cancelMenu(env, chatId) {

@@ -17,6 +17,10 @@ class TikTokLimitError(TikTokError):
     """تيك توك رفض لأن صندوق الوارد فيه بزاف مقاطع ما تنشرتش."""
 
 
+class TikTokPendingError(TikTokError):
+    """المقطع تبعث، بصح تيك توك مازال يعالج فيه (المقاطع الطوال تطوّل). غالباً يوصل وحدو."""
+
+
 # أقصى عدد مقاطع نبعثوهم في كل تشغيل (تيك توك يحد عدد المقاطع المعلّقة في الصندوق)
 MAX_PER_RUN = int(os.environ.get("TIKTOK_MAX_PER_RUN", "4"))
 
@@ -105,7 +109,8 @@ def upload_short(path, token):
             })
             if not response.ok:
                 raise TikTokError(f"{path.name}: فشل نقل الفيديو (HTTP {response.status_code}).")
-    for _ in range(24):
+    # المقاطع الطوال (حتى 3 دقايق) تطوّل في المعالجة → نستنّاو حتى 10 دقايق
+    for _ in range(120):
         status = post("/v2/post/publish/status/fetch/", token,
                       {"publish_id": data["publish_id"]})["status"]
         if status in ("SEND_TO_USER_INBOX", "PUBLISH_COMPLETE"):
@@ -113,7 +118,7 @@ def upload_short(path, token):
         if status == "FAILED":
             raise TikTokError(f"{path.name}: تيك توك رفض معالجة المقطع.")
         time.sleep(5)
-    raise TikTokError(f"{path.name}: تيك توك ما زال يعالج المقطع. افحص التطبيق قبل إعادة الرفع.")
+    raise TikTokPendingError(f"{path.name}: تيك توك مازال يعالج المقطع. غالباً يوصل للصندوق بعد شوية، افحص التطبيق قبل ما تعاود.")
 
 
 def upload_shorts(paths, log, *, token, upload_log=None, date_str=""):
@@ -134,6 +139,12 @@ def upload_shorts(paths, log, *, token, upload_log=None, date_str=""):
             # ما نطيّحوش التشغيل كامل: نوقفو ونخليو اللي تبعث
             log(f"⚠️ {error} تبعثو {sent} مقاطع، والباقي توقّف.")
             return sent
+        except TikTokPendingError as error:
+            # تبعث بصح مازال يتعالج → نحسبوه تبعث (باش ما يتعاودش) ونكمّلو للي بعدو
+            log(f"⚠️ {error}")
+        except TikTokError as error:
+            log(f"⚠️ {error} نكمّلو للمقطع اللي بعدو.")
+            continue
         sent += 1
         if upload_log:
             upload_log.mark_done(path, date_str)

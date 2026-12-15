@@ -53,8 +53,11 @@ FORCE_RELOAD = os.environ.get("FORCE_RELOAD", "0") == "1"
 CONTENT_ENGINE = os.environ.get("CONTENT_ENGINE", "0").strip() == "1"
 # للتجربة: يعاود يختار ويبعث مقاطع اليوم حتى لو تبعثو من قبل (زر force في Run workflow)
 FORCE_RESEND = os.environ.get("FORCE_RESEND", "0").strip() == "1"
-# مقاطع المونتاج الذكي تروح زادة لصندوق تيك توك (Inbox API) — TIKTOK_ENABLED=1 في GitHub Variables
+# تيك توك (Inbox API) — في GitHub Variables:
+#   TIKTOK_ENABLED=1 → زر «📲 ابعثو لتيك توك» تحت كل مقطع في تيليغرام (تبعث وحدة وحدة)
+#   TIKTOK_AUTO=1    → زيادة على هذا: أقوى 4 مقاطع يروحو للصندوق وحدهم
 TIKTOK_UPLOAD = os.environ.get("TIKTOK_UPLOAD", "0").strip() == "1"
+TIKTOK_AUTO = os.environ.get("TIKTOK_AUTO", "0").strip() == "1"
 # أصغر حجم مقبول للفيديو المدمج (أقل من ذلك = تالف/ناقص)
 MIN_VALID_BYTES = 100 * 1024
 
@@ -434,13 +437,14 @@ def send_engine_clips(date_str):
         clip_log.keys[clip.video.name] = clip.keys
     try:
         send_shorts([c.video for c in clips], log, name=INFLUENCER_NAME, date_str=date_str,
-                    upload_log=None if FORCE_RESEND else clip_log, mode_note="clips")
+                    upload_log=None if FORCE_RESEND else clip_log, mode_note="clips",
+                    tiktok_buttons=TIKTOK_UPLOAD)
         if FORCE_RESEND:  # نسجلوهم برك باش التشغيل العادي الجاي ما يعاودش يبعثهم
             for clip in clips:
                 clip_log.mark_done(clip.video, date_str)
     except TelegramError as error:
         raise SystemExit(str(error)) from None
-    if TIKTOK_UPLOAD:
+    if TIKTOK_UPLOAD and TIKTOK_AUTO:
         send_clips_to_tiktok(clips, date_str)
     return True
 
