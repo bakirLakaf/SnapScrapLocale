@@ -77,7 +77,8 @@ jobs:
           CONTENT_ENGINE: ${{ vars.CONTENT_ENGINE }}
           FORCE_RESEND: ${{ inputs.force && '1' || '0' }}
           # صندوق تيك توك (Inbox API): المقاطع توصل للتطبيق كمسودات — TIKTOK_ENABLED=1 في Variables
-          TIKTOK_UPLOAD: ${{ vars.TIKTOK_ENABLED }}
+          TIKTOK_UPLOAD: ${{ vars.TIKTOK_ENABLED }}   # 1 = زر «📲 ابعثو لتيك توك» تحت كل مقطع
+          TIKTOK_AUTO: ${{ vars.TIKTOK_AUTO }}        # 1 = زيادة: أقوى 4 يروحو وحدهم
           TIKTOK_MAX_PER_RUN: '4'
           TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
           TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
@@ -119,5 +120,5 @@ jobs:
             stories/merged/**/clip_*.mp4
             stories/merged/**/clip_*.txt
             stories/merged/**/clips.json
-          retention-days: 3
+          retention-days: 7  # زر «📲 ابعثو لتيك توك» يخدم 7 أيام
           if-no-files-found: ignore

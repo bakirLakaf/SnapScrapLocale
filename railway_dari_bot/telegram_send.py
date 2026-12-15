@@ -1,4 +1,5 @@
 """يبعث الشورتس المدموجة لتيليغرام، كل مقطع مع كتابة تيك توك واجدة للنسخ."""
+import json
 import os
 import re
 import time
@@ -77,7 +78,17 @@ def part_number(path, default):
     return int(match.group(1)) if match else default
 
 
-def send_shorts(paths, log, *, name, date_str, upload_log=None, mode_note=""):
+def tiktok_button(path):
+    """زر «📲 ابعثو لتيك توك» تحت المقطع. بوت Cloudflare يقرا callback_data ويشعل tiktok_send.yml."""
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    if not run_id:
+        return None
+    return json.dumps({"inline_keyboard": [[
+        {"text": "📲 ابعثو لتيك توك", "callback_data": f"tt:{run_id}:{path.name}"},
+    ]]})
+
+
+def send_shorts(paths, log, *, name, date_str, upload_log=None, mode_note="", tiktok_buttons=False):
     token, chat_id = settings()
     artifact_url = run_url()
     paths = list(paths)
@@ -90,6 +101,8 @@ def send_shorts(paths, log, *, name, date_str, upload_log=None, mode_note=""):
     if mode_note == "clips":
         intro += ("\n🎬 مقاطع مركّبة (عنوان + ترجمة). الوصف تاع كل مقطع مكتوب تحتو."
                   "\n⏰ انشرهم بفارق 3 ساعات على الأقل، ماشي كامل في خطرة.")
+        if tiktok_buttons:
+            intro += "\n📲 تحت كل مقطع زر يبعثو لصندوق تيك توك. ابعث واحد، انشرو، ومن بعد اللي بعدو."
         if artifact_url:
             intro += f"\n📦 الفيديوهات + ملفات الوصف (.txt) لـ tiktok_uploader في ZIP هنا: {artifact_url}"
     call(token, "sendMessage", data={"chat_id": chat_id, "text": intro})
@@ -105,6 +118,7 @@ def send_shorts(paths, log, *, name, date_str, upload_log=None, mode_note=""):
                 "chat_id": chat_id,
                 "caption": video_caption(path, name, date_str, part),
                 "supports_streaming": "true",
+                **({"reply_markup": tiktok_button(path)} if tiktok_buttons and tiktok_button(path) else {}),
             }, files={"video": stream})
         if upload_log:
             upload_log.mark_done(path, date_str)
