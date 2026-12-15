@@ -76,6 +76,13 @@ jobs:
           # المونتاج الذكي
           CONTENT_ENGINE: ${{ vars.CONTENT_ENGINE }}
           FORCE_RESEND: ${{ inputs.force && '1' || '0' }}
+          # صندوق تيك توك (Inbox API): المقاطع توصل للتطبيق كمسودات — TIKTOK_ENABLED=1 في Variables
+          TIKTOK_UPLOAD: ${{ vars.TIKTOK_ENABLED }}
+          TIKTOK_MAX_PER_RUN: '4'
+          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
+          TIKTOK_SECRET_WRITER: ${{ secrets.TIKTOK_SECRET_WRITER }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           WHISPER_MODEL: ${{ vars.WHISPER_MODEL }}
