@@ -51,6 +51,40 @@ jobs:
       - name: Install Python dependencies
         run: pip install -r requirements.txt
 
+      # ── Tailscale (اختياري): كي Snapchat يسدّ سيرفرات GitHub (403)، صفحة ضاري تتطلب من PC الدار ──
+      # يخدم غير إذا TAILSCALE_EXIT_NODE في Variables و TS_AUTHKEY في Secrets (شوف README)
+      - name: Connect Tailscale (home fallback)
+        if: vars.TAILSCALE_EXIT_NODE != ''
+        continue-on-error: true
+        uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+          hostname: snapscrap-telegram-${{ github.run_id }}
+
+      # التحميل وحدو: سنابات اليوم تتحمّل مرة وحدة، ويوتيوب ياخذها من هنا
+      - name: Download today's snaps
+        continue-on-error: true  # الخطوة الرئيسية تقرا النتيجة وتبعث التقرير
+        env:
+          SNAP_DOWNLOAD_ONLY: '1'
+          TAILSCALE_EXIT_NODE: ${{ vars.TAILSCALE_EXIT_NODE }}
+        run: python railway_dari_bot/auto_dari.py
+
+      # نعطيو السنابات لتشغيل يوتيوب (يوم واحد) باش ما يطلبش Snapchat مرة ثانية
+      - name: Share snaps with the YouTube run
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: snaps-raw
+          path: |
+            stories/not merged/
+            stories/config/download_history.json
+            stories/download_status.json
+          retention-days: 1
+          compression-level: 0  # الفيديوهات مضغوطة من قبل
+          overwrite: true
+          if-no-files-found: ignore
+
       # ── المونتاج الذكي (يخدم غير إذا CONTENT_ENGINE=1 في Variables) ──
       - name: Install content engine (fonts + Whisper)
         if: vars.CONTENT_ENGINE == '1'
@@ -69,6 +103,7 @@ jobs:
       - name: Download, merge and send to Telegram
         env:
           SNAP_UPLOAD_DESTINATION: telegram
+          TAILSCALE_EXIT_NODE: ${{ vars.TAILSCALE_EXIT_NODE }}
           DELETE_AFTER_UPLOAD: '0' # نخليو الملفات باش تتحفظ كـ ZIP في الخطوة الجاية
           FFMPEG_THREADS: '4'
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}

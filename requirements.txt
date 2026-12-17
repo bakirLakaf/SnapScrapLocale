@@ -3,6 +3,8 @@ Flask>=3.1.0
 gunicorn
 beautifulsoup4
 requests
+# بصمة Chrome حقيقية لطلبات Snapchat (بلا هاذي Snapchat يرجّع 403 لسيرفرات GitHub)
+curl_cffi>=0.11
 imageio-ffmpeg
 google-api-python-client
 google-auth-oauthlib
