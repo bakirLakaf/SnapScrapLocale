@@ -1,0 +1,29 @@
+name: Snap probe (temporary)
+on:
+  push:
+    branches: [snap-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -q requests beautifulsoup4 "curl_cffi>=0.11"
+      - name: One request with requests, one with curl_cffi
+        run: |
+          python - <<'PY'
+          import re, requests, snap_net
+          from curl_cffi import requests as cr
+          url = "https://www.snapchat.com/@dary_1256"
+          def show(label, r):
+              t = re.search(rb"<title>(.*?)</title>", r.content or b"", re.S)
+              n = len(re.findall(rb'kind\\?"\s*:\s*\\?"story', r.content or b""))
+              print(f"{label}: status={r.status_code} size={len(r.content or b'')} title={t.group(1)[:60] if t else None} story_blocks={n}")
+          show("requests (old)", requests.get(url, headers=snap_net.HEADERS, timeout=20))
+          show("curl_cffi chrome", cr.get(url, impersonate="chrome", headers=snap_net.PAGE_HEADERS, timeout=20))
+          PY
