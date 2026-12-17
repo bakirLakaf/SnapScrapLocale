@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read  # باش ياخذ سنابات اليوم من تشغيل تيليغرام (artifact snaps-raw)
 
 concurrency:
   group: daily-dari-bot
@@ -42,10 +43,30 @@ jobs:
       - name: Install Python dependencies
         run: pip install -r requirements.txt
 
+      # سنابات اليوم: إذا تشغيل تيليغرام حمّلهم، ناخذوهم منو (Snapchat يتطلب مرة وحدة في الليلة بلاصة زوج)
+      # يستنى حتى 20 دقيقة إذا تيليغرام مازال يحمّل. إذا ما كانش، يوتيوب يحمّل وحدو كيما قبل.
+      - name: Get today's snaps from the Telegram run
+        id: shared
+        continue-on-error: true
+        timeout-minutes: 25
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/fetch_shared_snaps.sh
+
+      # Tailscale (اختياري): كي Snapchat يسدّ سيرفرات GitHub، الصفحة تتطلب من PC الدار (شوف README)
+      - name: Connect Tailscale (home fallback)
+        if: vars.TAILSCALE_EXIT_NODE != '' && steps.shared.outputs.found != 'true'
+        continue-on-error: true
+        uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+          hostname: snapscrap-youtube-${{ github.run_id }}
+
       # كل ما يُحمَّل ويُدمج يبقى على قرص الجهاز المؤقت ويُمسح تلقائياً عند انتهاء التشغيل.
       - name: Download, merge and upload
         env:
           TOKENS_BUNDLE: ${{ secrets.TOKENS_BUNDLE }}
+          TAILSCALE_EXIT_NODE: ${{ vars.TAILSCALE_EXIT_NODE }}
           FFMPEG_THREADS: '4'
           # الفيديو الطويل ينشر 07:30 الصباح، والشورتس من 08:00 كل 15 دقيقة
           PUBLISH_HOUR_DZ: '7'

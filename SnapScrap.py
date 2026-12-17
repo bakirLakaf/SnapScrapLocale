@@ -11,11 +11,12 @@ from datetime import date
 from time import sleep
 
 from bs4 import BeautifulSoup
-import requests
-from requests.adapters import HTTPAdapter
-from urllib3.util import Retry
 
+import snap_net  # الطلبات: بصمة Chrome (curl_cffi) + الرجوع لـPC الدار كي يسدّونا
 from download_tracker import is_downloaded, mark_downloaded
+
+# كود الخروج كي Snapchat يسدّ السيرفر (403/429) — auto_dari يفهمو وما يعاودش يطلب
+BLOCKED_EXIT = 3
 
 # Fix Unicode print on Windows console
 if sys.platform == "win32":
@@ -170,28 +171,7 @@ def user_input():
 YELLOW = "\033[1;32;40m"
 RED = "\033[31m"
 
-# Modern User-Agent (Chrome on Windows)
-# ترويسات كاملة كيما متصفح حقيقي — Snapchat يرجّع صفحة فارغة/تحقق للطلبات الناقصة (خاصة من سيرفرات GitHub)
-headers = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-    'Accept-Language': 'en-US,en;q=0.9,ar;q=0.8',
-    'Cache-Control': 'no-cache',
-    'Pragma': 'no-cache',
-    'Upgrade-Insecure-Requests': '1',
-}
-
-# Setup Session with Retries
-retry_strategy = Retry(
-    total=3,
-    backoff_factor=1,
-    status_forcelist=[429, 500, 502, 503, 504],
-    allowed_methods=["HEAD", "GET", "OPTIONS"]
-)
-adapter = HTTPAdapter(max_retries=retry_strategy)
-session = requests.Session()
-session.mount("https://", adapter)
-session.mount("http://", adapter)
+# الطلبات والترويسات راهم في snap_net.py
 
 base_url = "https://story.snapchat.com/@"
 username = user_input()
@@ -368,34 +348,67 @@ def _save_debug(url, r):
 		print(f"   (debug save failed: {e})")
 
 
+def _fetch_round(label):
+	"""يجرّب كل الروابط مرة وحدة. يرجّع (data أو None، قائمة الأكواد)."""
+	statuses = []
+	for url in CANDIDATE_URLS:
+		try:
+			r, via = snap_net.fetch_page(url)
+		except Exception as e:
+			print(f"{RED} [{label}] {url} -> connection error: {e}")
+			statuses.append(None)
+			continue
+
+		if not (200 <= r.status_code < 400):
+			print(f"{RED} [{label}] {url} -> status {r.status_code} ({via})")
+			statuses.append(r.status_code)
+			continue
+
+		data = _extract_next_data(r.content)
+		if data and data.get("props", {}).get("pageProps"):
+			print(f"OK: {url} ({via})")
+			return data, statuses
+
+		print(f"{RED} [{label}] {url} -> no story data in page ({via})")
+		_save_debug(url, r)
+		statuses.append(r.status_code)
+	return None, statuses
+
+
 def get_json():
-	"""Get json from the website — يجرّب عدة روابط وعدة محاولات."""
+	"""Get json from the website — يجرّب عدة روابط وعدة محاولات.
+
+	كي Snapchat يرجّع 403 لكل الروابط: نحبسو المحاولات (من نفس الـIP ما تنفعش وتزيد تأكد بلي حنا بوت)،
+	ونجرّبو مرة وحدة من PC الدار إذا Tailscale مربوط.
+	"""
+	print(f"HTTP client: {snap_net.client_name()}")
 	attempts = 3
+	blocked = False
 	for attempt in range(1, attempts + 1):
-		for url in CANDIDATE_URLS:
-			try:
-				r = session.get(url, headers=headers, timeout=20, allow_redirects=True)
-			except Exception as e:
-				print(f"{RED} [{attempt}] {url} -> connection error: {e}")
-				continue
-
-			if not r.ok:
-				print(f"{RED} [{attempt}] {url} -> status {r.status_code}")
-				continue
-
-			data = _extract_next_data(r.content)
-			if data and data.get("props", {}).get("pageProps"):
-				print(f"OK: {url}")
-				return data
-
-			print(f"{RED} [{attempt}] {url} -> no story data in page")
-			_save_debug(url, r)
-
+		data, statuses = _fetch_round(str(attempt))
+		if data:
+			return data
+		blocked = bool(statuses) and all(s in snap_net.BLOCK_CODES for s in statuses)
+		if blocked:
+			print(f"{RED} Snapchat blocked this server (HTTP {statuses[0]}) - no more retries from this IP.")
+			break
 		if attempt < attempts:
 			wait = 10 * attempt
 			print(f"Retrying in {wait}s...")
 			sleep(wait)
 
+	if blocked and snap_net.home.available() and snap_net.home.enable():
+		try:
+			data, _ = _fetch_round("home")
+		finally:
+			# الفيديوهات تتحمّل مباشرة من CDN (ما ناكلوش الإنترنت تاع الدار)
+			snap_net.home.disable()
+		if data:
+			return data
+
+	if blocked:
+		print(f"{RED} BLOCKED: Snapchat returns 403 to this server (GitHub IPs).")
+		sys.exit(BLOCKED_EXIT)
 	sys.exit(f"{RED} Oh Snap! Could not find data on the page! (check debug/ folder)")
 
 
@@ -450,7 +463,7 @@ def download_media(json_dict):
 			continue
 
 		try:
-			r = session.get(file_url, stream=True, headers=headers, timeout=20)
+			r = snap_net.open_media(file_url)
 			r.raise_for_status()
 		except Exception as e:
 			print(f"{RED} Cannot make connection to download custom link {file_index}: {e}")
@@ -473,8 +486,7 @@ def download_media(json_dict):
 		sleep(0.3)
 
 		if r.status_code == 200:
-			with open(file_name, 'wb') as f:
-				for chunk in r: f.write(chunk)
+			snap_net.save_response(r, file_name)
 			mark_downloaded(username, date_str, file_url, file_name)
 			downloaded += 1
 		else:
@@ -512,7 +524,7 @@ def download_media(json_dict):
 				continue
 
 			try:
-				r = session.get(file_url, stream=True, headers=headers, timeout=20)
+				r = snap_net.open_media(file_url)
 				r.raise_for_status()
 			except Exception as e:
 				print(f"{RED} Cannot make connection to download media {file_index}: {e}")
@@ -535,8 +547,7 @@ def download_media(json_dict):
 			sleep(0.3)
 
 			if r.status_code == 200:
-				with open(file_name, 'wb') as f:
-					for chunk in r: f.write(chunk)
+				snap_net.save_response(r, file_name)
 				mark_downloaded(username, date_str, file_url, file_name)
 				downloaded += 1
 			else:

@@ -111,3 +111,48 @@ python "C:\SnapScrapLocale\railway_dari_bot\connect_tiktok.py" --save-github
 
 لإكمال النشر، افتح الإشعار داخل تيك توك. إذا فشلت دفعة بعد قبول بعض المقاطع،
 افحص الصندوق قبل إعادة التشغيل لتفادي إرسالها مرتين.
+
+## 🚫 كي Snapchat يرجّع 403 (سدّ سيرفرات GitHub)
+
+**واش يصرا وحدو (بلا ما تدير والو):**
+
+- **بصمة Chrome:** صفحة ضاري تتطلب بمكتبة `curl_cffi` اللي تقلّد اتصال Chrome الحقيقي.
+  مكتبة `requests` تاع Python عندها بصمة معروفة، والحمايات يرجّعولها 403 حتى لو الـUser-Agent يقول Chrome.
+- **ما نلحّوش:** كي الروابط الثلاثة يرجّعو 403، البوت يحبس من أول محاولة (قبل كان يعاود 9 مرات).
+  كل طلب زايد يأكد لـSnapchat بلي حنا بوت.
+- **تحميل واحد في الليلة:** workflow تيليغرام يحمّل السنابات ويعطيهم ليوتيوب (artifact اسمو `snaps-raw`، يتمسح بعد نهار).
+  يوتيوب يستنى حتى 20 دقيقة، وإذا ما لقاش، يحمّل وحدو كيما قبل.
+- **تقرير واضح:** إذا بقى الحجب، يجيك في تيليغرام «Snapchat سدّ سيرفرات GitHub (403)».
+
+### 🏠 الحل المجاني الإضافي: الطلب يفوت من PC الدار (Tailscale)
+
+GitHub يربط بـPC تاعك عبر Tailscale، ويطلب **صفحة ضاري برك** من الإنترنت تاع الدار.
+الفيديوهات تتحمّل مباشرة من سيرفرات Snapchat (CDN)، وما تفوتش على الإنترنت تاعك إلا إذا تسدّت هي زادة.
+يخدم **غير كي يجي 403**: إذا Snapchat ما سدّش، الـPC ما يتستعملش.
+
+**مرة وحدة (قريب 15 دقيقة):**
+
+1. ادخل لـ tailscale.com وحل حساب مجاني (Personal) بـGoogle.
+2. ثبّت Tailscale على الـPC (Windows) وادخل بنفس الحساب.
+3. من أيقونة Tailscale قرب الساعة: **Exit node ← Run exit node**.
+4. في لوحة التحكم (login.tailscale.com/admin/machines): قدام الـPC تاعك اضغط **⋯ ← Edit route settings**،
+   فعّل **Use as exit node** وحفظ. ومن نفس القائمة **⋯ ← Disable key expiry** باش ما يتفصلش بعد 6 شهور.
+5. انسخ الـIP تاع الـPC من نفس الصفحة (يبدا بـ`100.`).
+6. **Settings ← Keys ← Generate auth key**: فعّل **Reusable** و **Ephemeral**، المدة 90 يوم، وانسخ المفتاح (`tskey-auth-…`).
+7. في GitHub: **Settings ← Secrets and variables ← Actions**:
+   - تبويب **Secrets**: `TS_AUTHKEY` = المفتاح (`tskey-auth-…`).
+   - تبويب **Variables**: `TAILSCALE_EXIT_NODE` = الـIP تاع الـPC (`100.x.y.z`).
+
+**شروط باش يخدم:**
+
+- الـPC **شاعل ومربوط بالإنترنت على 02:00 الليل**، وما يرقدش:
+  Windows ← Settings ← System ← Power ← Sleep = **Never** (كي يكون في الشارجور).
+- المفتاح `TS_AUTHKEY` ينتهي بعد 90 يوم: عاود حل واحد جديد وبدّلو في Secrets.
+  إذا نسيت، التقرير يقول «Tailscale is not installed / not connected» والبوت يكمّل عادي بلا الدار.
+- باش تحبس هاذ الحل: امسح المتغير `TAILSCALE_EXIT_NODE`.
+
+| المتغير | النوع | الوظيفة |
+|---------|-------|---------|
+| `TAILSCALE_EXIT_NODE` | Variable | IP تاع PC الدار في Tailscale. فارغ = ما نستعملوش الدار |
+| `TS_AUTHKEY` | Secret | مفتاح Tailscale (Reusable + Ephemeral) |
+| `SNAP_IMPERSONATE` | env (اختياري) | بصمة المتصفح، الافتراضي `chrome`. `off` = نرجعو لـrequests |

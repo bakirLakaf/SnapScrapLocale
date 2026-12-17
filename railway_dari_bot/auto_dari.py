@@ -14,11 +14,13 @@ auto_dari.py — بوت يومي مستقل (GitHub Actions أو Railway Cron).
 """
 import base64
 import io
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tarfile
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -63,6 +65,16 @@ MIN_VALID_BYTES = 100 * 1024
 
 STORIES_DIR = REPO_ROOT / "stories"
 TOKENS_DIR = STORIES_DIR / "tokens"
+# التحميل مرة وحدة في الليلة: تيليغرام يحمّل ويكتب هاذ الملف، ويوتيوب ياخذو مع السنابات
+# (artifact اسمو snaps-raw) وما يعاودش يطلب Snapchat. انظر .github/scripts/fetch_shared_snaps.sh
+DOWNLOAD_STATUS = STORIES_DIR / "download_status.json"
+DOWNLOAD_STATUS_MAX_AGE = 3 * 3600
+# SNAP_DOWNLOAD_ONLY=1: يحمّل برك ويخرج (خطوة منفصلة في workflow تيليغرام، بلا تقرير)
+DOWNLOAD_ONLY = os.environ.get("SNAP_DOWNLOAD_ONLY", "0").strip() == "1"
+# SnapScrap.py يخرج بهاذ الكود كي Snapchat يسدّ السيرفر (403)
+BLOCKED_EXIT = 3
+BLOCKED_REASON = ("Snapchat سدّ سيرفرات GitHub (403). البوت ما عاودش يطلب باش ما يزيدش يتعلّم عليه. "
+                  "الحل: Tailscale من PC الدار (شوف README)، ولا استنى يتنحّى الحجب.")
 CLIENT_SECRETS_DIR = REPO_ROOT / "webapp" / "client_secrets"
 
 
@@ -281,9 +293,13 @@ def run_cmd(cmd, label, extra_env=None):
     if extra_env:
         env.update(extra_env)
     proc = subprocess.run(cmd, cwd=str(REPO_ROOT), env=env)
+    run_cmd.last_code = proc.returncode
     if proc.returncode != 0:
         log(f"⚠️ {label} انتهى برمز {proc.returncode}")
     return proc.returncode == 0
+
+
+run_cmd.last_code = 0
 
 
 # ── 5. الحذف بعد الرفع ─────────────────────────────────────────────────────
@@ -449,6 +465,80 @@ def send_engine_clips(date_str):
     return True
 
 
+# ── التحميل (مرة وحدة في الليلة) ───────────────────────────────────────────
+def read_download_status(date_str):
+    """حالة تحميل اليوم إذا تحمّل قبل (في نفس التشغيل ولا جات من تشغيل تيليغرام)."""
+    try:
+        status = json.loads(DOWNLOAD_STATUS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if status.get("date") != date_str or status.get("user") != SNAP_USERNAME:
+        return None
+    if time.time() - float(status.get("at", 0)) > DOWNLOAD_STATUS_MAX_AGE:
+        return None
+    return status
+
+
+def write_download_status(date_str, code):
+    status = {
+        "date": date_str,
+        "user": SNAP_USERNAME,
+        "rc": code,
+        "at": time.time(),
+        "by": f"{os.environ.get('GITHUB_WORKFLOW', 'local')} #{os.environ.get('GITHUB_RUN_ID', '-')}",
+    }
+    try:
+        DOWNLOAD_STATUS.parent.mkdir(parents=True, exist_ok=True)
+        DOWNLOAD_STATUS.write_text(json.dumps(status, ensure_ascii=False), encoding="utf-8")
+    except OSError as error:
+        log(f"⚠️ ما قدرتش نكتب حالة التحميل: {error}")
+
+
+def download_snaps(date_str):
+    """يحمّل سنابات اليوم ويرجّع الكود (0 = مليح، 3 = Snapchat سدّنا).
+
+    إذا تحمّلو قبل (خطوة التحميل تاع تيليغرام، ولا يوتيوب جابهم من تيليغرام) ما نطلبوش Snapchat مرة ثانية.
+    وإذا Snapchat سدّنا قبل شوية، ما نعاودوش نطلبو (كل طلب يزيد يأكدلو بلي حنا بوت).
+    """
+    if not FORCE_RELOAD:
+        status = read_download_status(date_str)
+        if status and status.get("rc") == 0:
+            raw_dir = STORIES_DIR / "not merged" / SNAP_USERNAME / date_str
+            if raw_dir.is_dir() and any(raw_dir.glob("*.mp4")):
+                log(f"ℹ️ السنابات تحمّلو قبل ({status.get('by')}) — ما طلبناش Snapchat مرة ثانية.")
+                return 0
+        if status and status.get("rc") == BLOCKED_EXIT:
+            log(f"ℹ️ Snapchat سدّنا قبل شوية ({status.get('by')}) — ما نعاودوش نطلبو.")
+            return BLOCKED_EXIT
+
+    dl_env = None
+    if FORCE_RELOAD:
+        dl_env = {"SNAPSCRAP_FORCE_RELOAD": "1"}
+        log("🔄 وضع إعادة التحميل القسري مفعّل — سيتم تجاهل سجل التتبّع وإعادة تنزيل سنابات اليوم.")
+    run_cmd(
+        [sys.executable, str(REPO_ROOT / "SnapScrap.py"), SNAP_USERNAME, "--date", date_str],
+        "تحميل السنابات",
+        extra_env=dl_env,
+    )
+    code = run_cmd.last_code
+    write_download_status(date_str, code)
+    return code
+
+
+def download_only():
+    """خطوة التحميل وحدها (workflow تيليغرام): تحمّل، تكتب الحالة وتخرج بلا تقرير.
+
+    الخطوة الجاية تبعث السنابات ليوتيوب، والخطوة الرئيسية تقرا الحالة وتبعث التقرير.
+    """
+    date_str = snap_date_str()
+    log(f"📅 تحميل سنابات {date_str} (خطوة التحميل وحدها)")
+    code = download_snaps(date_str)
+    raw_dir = STORIES_DIR / "not merged" / SNAP_USERNAME / date_str
+    snaps = len(list(raw_dir.glob("*.mp4"))) if raw_dir.is_dir() else 0
+    log(f"📥 تحمّلو {snaps} سنابات (الكود {code}).")
+    return code
+
+
 # ── التسلسل الرئيسي ────────────────────────────────────────────────────────
 def main():
     destination = os.environ.get("SNAP_UPLOAD_DESTINATION", "youtube")
@@ -488,17 +578,12 @@ def main():
     REPORT.date_str = date_str
     log(f"📅 تاريخ السنابات: {date_str}")
 
-    # 1. التحميل
-    dl_env = None
-    if FORCE_RELOAD:
-        dl_env = {"SNAPSCRAP_FORCE_RELOAD": "1"}
-        log("🔄 وضع إعادة التحميل القسري مفعّل — سيتم تجاهل سجل التتبّع وإعادة تنزيل سنابات اليوم.")
-    ok = run_cmd(
-        [sys.executable, str(REPO_ROOT / "SnapScrap.py"), SNAP_USERNAME, "--date", date_str],
-        "تحميل السنابات",
-        extra_env=dl_env,
-    )
-    if not ok:
+    # 1. التحميل (ولا ناخذو اللي تحمّل قبل)
+    code = download_snaps(date_str)
+    if code == BLOCKED_EXIT:
+        log("❌ Snapchat رجّع 403: سدّ سيرفرات GitHub.")
+        raise SystemExit(BLOCKED_REASON)
+    if code != 0:
         log("❌ فشل التحميل — إيقاف.")
         sys.exit(1)
     raw_dir = STORIES_DIR / "not merged" / SNAP_USERNAME / date_str
@@ -618,6 +703,8 @@ def main():
 
 
 if __name__ == "__main__":
+    if DOWNLOAD_ONLY:  # خطوة التحميل وحدها: بلا تقرير (الخطوة الرئيسية هي اللي تبعثو)
+        sys.exit(download_only())
     # في آخر كل تشغيل (نجح ولا طاح) نبعثو تقرير لتيليغرام
     try:
         main()
