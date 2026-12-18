@@ -314,7 +314,7 @@ def build_env(dest, date, force):
         env.setdefault("CONTENT_ENGINE", "1")
         has_tiktok = bool(env.get("TIKTOK_CLIENT_KEY"))
         env.setdefault("TIKTOK_UPLOAD", "1" if has_tiktok else "0")
-        env.setdefault("TIKTOK_AUTO", "1")  # الحاسوب يبعث أقوى المقاطع وحدو (الأزرار تخدم غير في GitHub)
+        env.setdefault("TIKTOK_AUTO", "1")  # الحاسوب يبعث أقوى المقاطع وحدو (الأزرار تخدم في GitHub برك)
         env.setdefault("TIKTOK_MAX_PER_RUN", "4")
         env.setdefault("TIKTOK_TOKEN_FILE", str(DATA / "tiktok_refresh_token.txt"))
         env["FORCE_RESEND"] = "1" if force else env.get("FORCE_RESEND", "0")

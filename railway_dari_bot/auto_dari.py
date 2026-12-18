@@ -51,7 +51,7 @@ FFMPEG_THREADS = os.environ.get("FFMPEG_THREADS", "2")
 # اليوم من جديد. مفيدة لإعادة معالجة تاريخ سبق التعامل معه (الافتراضي: معطّل).
 FORCE_RELOAD = os.environ.get("FORCE_RELOAD", "0") == "1"
 # المونتاج الذكي (content_engine): بلاصة لصق كل 7 سنابات، يطلّع 4–6 مقاطع مركّبة بعنوان وترجمة.
-# يخدم غير مع تيليغرام. CONTENT_ENGINE=1 في GitHub Variables باش يتشعل، 0 يرجع الدمج القديم.
+# يخدم مع تيليغرام برك. CONTENT_ENGINE=1 في GitHub Variables باش يتشعل، 0 يرجع الدمج القديم.
 CONTENT_ENGINE = os.environ.get("CONTENT_ENGINE", "0").strip() == "1"
 # للتجربة: يعاود يختار ويبعث مقاطع اليوم حتى لو تبعثو من قبل (زر force في Run workflow)
 FORCE_RESEND = os.environ.get("FORCE_RESEND", "0").strip() == "1"
@@ -60,7 +60,7 @@ FORCE_RESEND = os.environ.get("FORCE_RESEND", "0").strip() == "1"
 #   TIKTOK_AUTO=1    → زيادة على هذا: أقوى 4 مقاطع يروحو للصندوق وحدهم
 TIKTOK_UPLOAD = os.environ.get("TIKTOK_UPLOAD", "0").strip() == "1"
 TIKTOK_AUTO = os.environ.get("TIKTOK_AUTO", "0").strip() == "1"
-# الأزرار تحت المقاطع تخدم غير في GitHub (تجيب المقطع من artifact التشغيل).
+# الأزرار تحت المقاطع تخدم في GitHub برك (تجيب المقطع من artifact التشغيل).
 # في خدمة الحاسوب ما كانش artifact، لهذا الحاسوب يبعث وحدو (TIKTOK_AUTO=1).
 ON_GITHUB = os.environ.get("GITHUB_ACTIONS", "").lower() == "true"
 # أصغر حجم مقبول للفيديو المدمج (أقل من ذلك = تالف/ناقص)

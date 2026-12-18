@@ -83,7 +83,7 @@ jobs:
         run: pip install -r requirements.txt
 
       # ── Tailscale (اختياري): كي Snapchat يسدّ سيرفرات GitHub (403)، صفحة ضاري تتطلب من PC الدار ──
-      # يخدم غير إذا TAILSCALE_EXIT_NODE في Variables و TS_AUTHKEY في Secrets (شوف README)
+      # يخدم برك إذا TAILSCALE_EXIT_NODE في Variables و TS_AUTHKEY في Secrets (شوف README)
       - name: Connect Tailscale (home fallback)
         if: vars.TAILSCALE_EXIT_NODE != ''
         continue-on-error: true
@@ -116,7 +116,7 @@ jobs:
           overwrite: true
           if-no-files-found: ignore
 
-      # ── المونتاج الذكي (يخدم غير إذا CONTENT_ENGINE=1 في Variables) ──
+      # ── المونتاج الذكي (يخدم برك إذا CONTENT_ENGINE=1 في Variables) ──
       - name: Install content engine (fonts + Whisper)
         if: vars.CONTENT_ENGINE == '1'
         run: |

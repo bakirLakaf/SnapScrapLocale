@@ -54,7 +54,7 @@ def _is_hallucination(text):
 
 
 def _gpu_failed(error):
-    """GPU كاين بصح مكتبات CUDA (cuBLAS/cuDNN) ناقصة: الخطأ يبان غير وقت الترجمة."""
+    """GPU كاين بصح مكتبات CUDA (cuBLAS/cuDNN) ناقصة: الخطأ ما يبان حتى وقت الترجمة."""
     text = str(error).lower()
     return any(key in text for key in ("cuda", "cublas", "cudnn", "libcu", ".dll", "gpu"))
 
