@@ -1,7 +1,9 @@
 """Upload merged shorts to TikTok's inbox using the official API."""
 import os
+import shutil
 import subprocess
 import time
+from pathlib import Path
 
 import requests
 
@@ -47,27 +49,62 @@ def payload(response, label):
     return body
 
 
-def save_refresh_token(token):
+def _token_file():
+    """خدمة الحاسوب: توكن التجديد يتحفظ في ملف محلي (TIKTOK_TOKEN_FILE) بلاصة أسرار GitHub."""
+    path = os.environ.get("TIKTOK_TOKEN_FILE", "").strip()
+    return Path(path) if path else None
+
+
+def current_refresh_token():
+    token_file = _token_file()
+    if token_file and token_file.is_file():
+        token = token_file.read_text(encoding="utf-8").strip()
+        if token:
+            return token
+    return os.environ.get("TIKTOK_REFRESH_TOKEN", "").strip()
+
+
+def _save_to_github(token):
     env = dict(os.environ)
-    env["GH_TOKEN"] = env["TIKTOK_SECRET_WRITER"]
+    if env.get("TIKTOK_SECRET_WRITER"):
+        env["GH_TOKEN"] = env["TIKTOK_SECRET_WRITER"]
     try:
         result = subprocess.run(
             ["gh", "secret", "set", "TIKTOK_REFRESH_TOKEN", "--repo", env["GITHUB_REPOSITORY"]],
-            input=token, text=True, capture_output=True, env=env, timeout=60,
+            input=token, text=True, encoding="utf-8", errors="replace",
+            capture_output=True, env=env, timeout=60,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired, KeyError):
         raise TikTokError("تعذّر حفظ توكن تيك توك المجدّد في GitHub.") from None
     if result.returncode:
         raise TikTokError("تعذّر حفظ توكن تيك توك المجدّد في GitHub. تحقق من صلاحية Secrets.")
 
 
+def save_refresh_token(token):
+    token_file = _token_file()
+    if not token_file:  # GitHub Actions: السر هو المكان الوحيد
+        _save_to_github(token)
+        return
+    token_file.parent.mkdir(parents=True, exist_ok=True)
+    token_file.write_text(token, encoding="utf-8")
+    # نحاولو نحدّثو السر في GitHub زادة باش تشغيل GitHub (الاحتياط) يبقى يخدم
+    if os.environ.get("GITHUB_REPOSITORY") and (os.environ.get("TIKTOK_SECRET_WRITER") or shutil.which("gh")):
+        try:
+            _save_to_github(token)
+        except TikTokError as error:
+            print(f"⚠️ {error} (التوكن محفوظ في الحاسوب، بصح تشغيل GitHub الاحتياطي يقدر يفشل في تيك توك)")
+
+
 def access_token():
-    names = ("TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "TIKTOK_REFRESH_TOKEN",
-             "TIKTOK_SECRET_WRITER", "GITHUB_REPOSITORY")
+    names = ["TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET"]
+    if not _token_file():
+        names += ["TIKTOK_SECRET_WRITER", "GITHUB_REPOSITORY"]
     missing = [name for name in names if not os.environ.get(name)]
+    old = current_refresh_token()
+    if not old:
+        missing.append("TIKTOK_REFRESH_TOKEN")
     if missing:
         raise TikTokError("إعدادات تيك توك الناقصة: " + ", ".join(missing))
-    old = os.environ["TIKTOK_REFRESH_TOKEN"]
     result = payload(request("POST", f"{API}/v2/oauth/token/", "OAuth", data={
         "client_key": os.environ["TIKTOK_CLIENT_KEY"],
         "client_secret": os.environ["TIKTOK_CLIENT_SECRET"],
@@ -129,7 +166,7 @@ def upload_shorts(paths, log, *, token, upload_log=None, date_str=""):
         log("ℹ️ كل المقاطع تبعثو لتيك توك من قبل. ما كان والو جديد.")
         return 0
     if len(paths) > MAX_PER_RUN:
-        log(f"⚠️ {len(paths)} مقاطع، نبعثو غير {MAX_PER_RUN} (حد تيك توك للصندوق).")
+        log(f"⚠️ {len(paths)} مقاطع، نبعثو {MAX_PER_RUN} برك (حد تيك توك للصندوق).")
         paths = paths[:MAX_PER_RUN]
     sent = 0
     for path in paths:

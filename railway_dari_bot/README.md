@@ -128,7 +128,7 @@ python "C:\SnapScrapLocale\railway_dari_bot\connect_tiktok.py" --save-github
 
 GitHub يربط بـPC تاعك عبر Tailscale، ويطلب **صفحة ضاري برك** من الإنترنت تاع الدار.
 الفيديوهات تتحمّل مباشرة من سيرفرات Snapchat (CDN)، وما تفوتش على الإنترنت تاعك إلا إذا تسدّت هي زادة.
-يخدم **غير كي يجي 403**: إذا Snapchat ما سدّش، الـPC ما يتستعملش.
+يخدم **كي يجي 403 برك**: إذا Snapchat ما سدّش، الـPC ما يتستعملش.
 
 **مرة وحدة (قريب 15 دقيقة):**
 
@@ -156,3 +156,8 @@ GitHub يربط بـPC تاعك عبر Tailscale، ويطلب **صفحة ضار�
 | `TAILSCALE_EXIT_NODE` | Variable | IP تاع PC الدار في Tailscale. فارغ = ما نستعملوش الدار |
 | `TS_AUTHKEY` | Secret | مفتاح Tailscale (Reusable + Ephemeral) |
 | `SNAP_IMPERSONATE` | env (اختياري) | بصمة المتصفح، الافتراضي `chrome`. `off` = نرجعو لـrequests |
+
+## 💻 التشغيل في الحاسوب (خدمة في الخلفية)
+
+البوت يقدر يخدم في الحاسوب تاعك كل ليلة على 00:00، بلا نافذة cmd، وGitHub يبقى احتياط.
+الخطوات كاملة في [`local_service/README.md`](../local_service/README.md).
