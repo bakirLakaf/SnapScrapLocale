@@ -166,7 +166,7 @@ def upload_shorts(paths, log, *, token, upload_log=None, date_str=""):
         log("ℹ️ كل المقاطع تبعثو لتيك توك من قبل. ما كان والو جديد.")
         return 0
     if len(paths) > MAX_PER_RUN:
-        log(f"⚠️ {len(paths)} مقاطع، نبعثو غير {MAX_PER_RUN} (حد تيك توك للصندوق).")
+        log(f"⚠️ {len(paths)} مقاطع، نبعثو {MAX_PER_RUN} برك (حد تيك توك للصندوق).")
         paths = paths[:MAX_PER_RUN]
     sent = 0
     for path in paths:

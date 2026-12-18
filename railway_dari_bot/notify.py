@@ -25,7 +25,7 @@ class Report:
         self.date_str = ""
 
     def capture(self, message):
-        """تتنادى من log(): تحفظ غير الأسطر المهمة."""
+        """تتنادى من log(): تحفظ الأسطر المهمة برك."""
         if message.lstrip().startswith(REPORT_PREFIXES):
             self.lines.append(message.strip())
 
