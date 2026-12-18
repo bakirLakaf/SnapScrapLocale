@@ -60,6 +60,9 @@ FORCE_RESEND = os.environ.get("FORCE_RESEND", "0").strip() == "1"
 #   TIKTOK_AUTO=1    → زيادة على هذا: أقوى 4 مقاطع يروحو للصندوق وحدهم
 TIKTOK_UPLOAD = os.environ.get("TIKTOK_UPLOAD", "0").strip() == "1"
 TIKTOK_AUTO = os.environ.get("TIKTOK_AUTO", "0").strip() == "1"
+# الأزرار تحت المقاطع تخدم غير في GitHub (تجيب المقطع من artifact التشغيل).
+# في خدمة الحاسوب ما كانش artifact، لهذا الحاسوب يبعث وحدو (TIKTOK_AUTO=1).
+ON_GITHUB = os.environ.get("GITHUB_ACTIONS", "").lower() == "true"
 # أصغر حجم مقبول للفيديو المدمج (أقل من ذلك = تالف/ناقص)
 MIN_VALID_BYTES = 100 * 1024
 
@@ -167,7 +170,16 @@ def ensure_account_config():
 
 # ── 3. حساب وقت النشر المجدول (UTC) ────────────────────────────────────────
 def snap_date_str():
-    """يوم السنابات بتوقيت الجزائر. تشغيل قبل 06:00 (cron تأخّر بعد منتصف الليل) يُحسب لليوم السابق."""
+    """يوم السنابات بتوقيت الجزائر. تشغيل قبل 06:00 (cron تأخّر بعد منتصف الليل) يُحسب لليوم السابق.
+
+    SNAP_DATE=YYYY-MM-DD يفرض اليوم (خدمة الحاسوب كي تعوّض تشغيل فات، باش يتحسب لليلة الصحيحة).
+    """
+    forced = os.environ.get("SNAP_DATE", "").strip()
+    if forced:
+        try:
+            return datetime.strptime(forced, "%Y-%m-%d").strftime("%Y-%m-%d")
+        except ValueError:
+            log(f"⚠️ SNAP_DATE غالط ({forced}) — نستعملو تاريخ اليوم.")
     return (datetime.now(ALGERIA_TZ) - timedelta(hours=6)).strftime("%Y-%m-%d")
 
 
@@ -454,7 +466,7 @@ def send_engine_clips(date_str):
     try:
         send_shorts([c.video for c in clips], log, name=INFLUENCER_NAME, date_str=date_str,
                     upload_log=None if FORCE_RESEND else clip_log, mode_note="clips",
-                    tiktok_buttons=TIKTOK_UPLOAD)
+                    tiktok_buttons=TIKTOK_UPLOAD and ON_GITHUB)
         if FORCE_RESEND:  # نسجلوهم برك باش التشغيل العادي الجاي ما يعاودش يبعثهم
             for clip in clips:
                 clip_log.mark_done(clip.video, date_str)

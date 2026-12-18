@@ -16,6 +16,7 @@ HALLUCINATIONS = (
 )
 
 _model = None
+_device = None
 
 
 def load_model(log=print):
@@ -24,7 +25,7 @@ def load_model(log=print):
         return _model
     from faster_whisper import WhisperModel
 
-    device = config.WHISPER_DEVICE
+    device = _device or config.WHISPER_DEVICE
     if device == "auto":
         try:
             import ctranslate2
@@ -52,8 +53,26 @@ def _is_hallucination(text):
     return any(h in text for h in HALLUCINATIONS)
 
 
+def _gpu_failed(error):
+    """GPU كاين بصح مكتبات CUDA (cuBLAS/cuDNN) ناقصة: الخطأ يبان غير وقت الترجمة."""
+    text = str(error).lower()
+    return any(key in text for key in ("cuda", "cublas", "cudnn", "libcu", ".dll", "gpu"))
+
+
 def transcribe(snap, log=print):
     """يرجّع قائمة جمل: [{start, end, text, words: [{start, end, w}]}] (الأوقات من بداية السناب)."""
+    global _model, _device
+    try:
+        return _transcribe_once(snap, log)
+    except Exception as error:
+        if _device == "cpu" or not _gpu_failed(error):
+            raise
+        log(f"⚠️ GPU ما خدمش ({str(error)[:120]}) — نكمّلو بالـCPU.")
+        _model, _device = None, "cpu"
+        return _transcribe_once(snap, log)
+
+
+def _transcribe_once(snap, log=print):
     if not snap.has_audio:
         return []
     model = load_model(log)

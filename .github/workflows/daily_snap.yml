@@ -14,7 +14,39 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # ── الحاسوب هو الأساسي (local_service)، وGitHub احتياط ──
+  # إذا الحاسوب خدم الليلة ولا راهو يخدم (المتغير LOCAL_RUN_YOUTUBE يكتبو الحاسوب)،
+  # التشغيل الليلي يتخطّى باش ما يجيكش كلش مرتين. في النهار، ولا مع force، يخدم عادي.
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - id: check
+        env:
+          LOCAL_RUN: ${{ vars.LOCAL_RUN_YOUTUBE }}
+          FORCE: 'false'
+        run: |
+          snap_date=$(TZ=Africa/Algiers date -d '6 hours ago' +%F)
+          hour=$(TZ=Africa/Algiers date +%H)
+          IFS='|' read -r day state stamp <<<"${LOCAL_RUN:-}"
+          [[ "${stamp:-}" =~ ^[0-9]+$ ]] || stamp=0
+          age=$(( $(date +%s) - stamp ))
+          skip=false
+          if [ "$FORCE" != "true" ] && [ "${day:-}" = "$snap_date" ] && [ $((10#$hour)) -lt 6 ]; then
+            if [ "${state:-}" = "done" ]; then skip=true; fi
+            if [ "${state:-}" = "running" ] && [ "$age" -lt 14400 ]; then skip=true; fi
+          fi
+          if [ "$skip" = true ]; then
+            echo "::notice::الحاسوب خدم ليلة $snap_date ($state) — GitHub يتخطّى."
+          else
+            echo "GitHub يخدم (LOCAL_RUN='${LOCAL_RUN:-}', ليلة $snap_date)."
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+
   run:
+    needs: gate
+    if: needs.gate.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:

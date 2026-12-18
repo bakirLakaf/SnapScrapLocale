@@ -156,3 +156,8 @@ GitHub يربط بـPC تاعك عبر Tailscale، ويطلب **صفحة ضار�
 | `TAILSCALE_EXIT_NODE` | Variable | IP تاع PC الدار في Tailscale. فارغ = ما نستعملوش الدار |
 | `TS_AUTHKEY` | Secret | مفتاح Tailscale (Reusable + Ephemeral) |
 | `SNAP_IMPERSONATE` | env (اختياري) | بصمة المتصفح، الافتراضي `chrome`. `off` = نرجعو لـrequests |
+
+## 💻 التشغيل في الحاسوب (خدمة في الخلفية)
+
+البوت يقدر يخدم في الحاسوب تاعك كل ليلة على 00:00، بلا نافذة cmd، وGitHub يبقى احتياط.
+الخطوات كاملة في [`local_service/README.md`](../local_service/README.md).
