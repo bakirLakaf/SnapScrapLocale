@@ -7,10 +7,12 @@ seed_tokens.py — أداة محلية (تُشغَّل على جهازك فقط)
 
 الاستخدام:
     python railway_dari_bot/seed_tokens.py
+    python railway_dari_bot/seed_tokens.py UCxxxx      # + توكنات قناة يوتيوب 2
     # → يُنشئ railway_dari_bot/tokens_bundle.txt  (انسخ محتواه إلى TOKENS_BUNDLE)
 
 يشمل:
     stories/tokens/*_<CHANNEL_ID>.json → tokens/   (توكنات قناتك فقط)
+    + توكنات القنوات المكتوبة بعد الأمر ولا في YOUTUBE2_CHANNEL_ID
     webapp/client_secrets/*.json       → client_secrets/
 """
 import base64
@@ -50,7 +52,13 @@ def add_dir(tar, src_dir: Path, arc_prefix: str, pattern: str = "*.json"):
 def main():
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        n_tokens = add_dir(tar, TOKENS_DIR, "tokens", f"*_{CHANNEL_ID}.json")
+        channels = [CHANNEL_ID] + [c for c in sys.argv[1:] + [os.environ.get("YOUTUBE2_CHANNEL_ID", "")]
+                                   if c.strip() and c.strip() != CHANNEL_ID]
+        n_tokens = 0
+        for channel in dict.fromkeys(c.strip() for c in channels):
+            found = add_dir(tar, TOKENS_DIR, "tokens", f"*_{channel}.json")
+            print(f"   📺 {channel}: {found} توكن")
+            n_tokens += found
         n_secrets = add_dir(tar, CLIENT_SECRETS_DIR, "client_secrets")
 
     if n_tokens == 0:

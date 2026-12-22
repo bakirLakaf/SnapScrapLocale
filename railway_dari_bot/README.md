@@ -156,3 +156,27 @@ GitHub يربط بـPC تاعك عبر Tailscale، ويطلب **صفحة ضار�
 | `TAILSCALE_EXIT_NODE` | Variable | IP تاع PC الدار في Tailscale. فارغ = ما نستعملوش الدار |
 | `TS_AUTHKEY` | Secret | مفتاح Tailscale (Reusable + Ephemeral) |
 | `SNAP_IMPERSONATE` | env (اختياري) | بصمة المتصفح، الافتراضي `chrome`. `off` = نرجعو لـrequests |
+
+## 📺 قناة يوتيوب الثانية (المقاطع المعدّلة)
+
+نفس المقاطع اللي يروحو لتيك توك (عنوان + ترجمة + قصة كاملة) يترفعو Shorts في قناة ثانية،
+مبرمجين في النهار اللي بعد يوم السنابات. يخدم في workflow تيليغرام، بعد ما تتبعث المقاطع.
+
+**مرة وحدة، في الحاسوب (من مجلد المشروع):**
+
+1. جيب معرّف القناة الثانية (يبدا بـ `UC`): YouTube Studio ← Settings ← Channel ← Advanced settings.
+2. اربط القناة بكل ملفات الأسرار (يفتح المتصفح لكل ملف، اختار القناة الثانية):
+   `python railway_dari_bot/connect_youtube.py --channel UCxxxx`
+3. عاود دير الحزمة بالقناتين، وحطها في GitHub:
+   `python railway_dari_bot/seed_tokens.py UCxxxx`
+   `Get-Content railway_dari_bot/tokens_bundle.txt | gh secret set TOKENS_BUNDLE`
+4. في GitHub ← Settings ← Secrets and variables ← Actions ← **Variables**:
+
+| المتغير | القيمة | الوظيفة |
+|---------|--------|---------|
+| `YOUTUBE2_CHANNEL_ID` | `UCxxxx` | القناة الثانية. فارغ = ما نرفعوش |
+| `YT2_PUBLISH_HOURS` | `10,13,16,19,22` (اختياري) | أوقات النشر بتوقيت الجزائر |
+
+- كل توكن = مشروع Google = حصة يومية. كي توكن يكمّل حصتو، يروح للي بعدو.
+- إذا الرفع طاح ليلة، الليلة الجاية يعاود يركّب المقاطع اللي ما ترفعوش ويرفعهم (تيليغرام ما يعاودش يبعثهم).
+- المقاطع اللي تفوت 3 دقايق يوتيوب يحسبهم فيديو عادي ماشي Short.

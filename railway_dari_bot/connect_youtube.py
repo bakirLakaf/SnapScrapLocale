@@ -10,6 +10,7 @@ connect_youtube.py — ربط قناتك على يوتيوب (أداة محلي�
 الاستخدام (من جذر المشروع):
     python railway_dari_bot/connect_youtube.py          # كل ملفات الأسرار
     python railway_dari_bot/connect_youtube.py 11 12    # ملفات محددة فقط
+    python railway_dari_bot/connect_youtube.py --channel UCxxxx   # قناة أخرى (مثلاً قناة يوتيوب 2)
 ثم: python railway_dari_bot/seed_tokens.py  ثم ضع الناتج في سر GitHub باسم TOKENS_BUNDLE.
 """
 import os
@@ -69,8 +70,18 @@ def connect(secret_path):
 
 
 def main():
+    global CHANNEL_ID
+    args = sys.argv[1:]
+    if "--channel" in args:  # قناة أخرى غير قناة ضاري (مثلاً YOUTUBE2_CHANNEL_ID)
+        i = args.index("--channel")
+        if i + 1 >= len(args):
+            print("❌ اكتب معرّف القناة بعد --channel (يبدا بـ UC).")
+            sys.exit(1)
+        CHANNEL_ID = args[i + 1].strip()
+        del args[i:i + 2]
+    print(f"📺 القناة المطلوبة: {CHANNEL_ID}")
     secrets = _get_client_secrets()
-    wanted = set(sys.argv[1:])
+    wanted = set(args)
     if wanted:
         secrets = [s for s in secrets if s.stem.replace("client_secret_", "") in wanted]
     if not secrets:
@@ -86,6 +97,7 @@ def main():
     print(f"\n📊 رُبطت القناة بـ {ok} من {len(secrets)} ملف أسرار.")
     if ok:
         print("📋 التالي: python railway_dari_bot/seed_tokens.py ثم ضع الناتج في سر GitHub باسم TOKENS_BUNDLE.")
+        print("   (seed_tokens يجمع توكنات القناة الأولى + القناة 2 إذا YOUTUBE2_CHANNEL_ID مكتوب في البيئة ولا بعد الأمر)")
     sys.exit(0 if ok else 1)
 
 
