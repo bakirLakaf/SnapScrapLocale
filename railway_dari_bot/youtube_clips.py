@@ -1,0 +1,169 @@
+"""قناة يوتيوب الثانية: المقاطع المعدّلة (clip_*.mp4، نفسهم تاع تيك توك) تترفع Shorts مبرمجين.
+
+- القناة: YOUTUBE2_CHANNEL_ID (GitHub Variable). فارغ = ما نرفعوش.
+- التوكنات: نفس TOKENS_BUNDLE. القناة الثانية تتربط بـ connect_youtube.py (CHANNEL_ID=قناة 2)
+  وتوكناتها تتسمّى token_<N>_<القناة>.json، يعني تتخلط مع توكنات القناة الأولى بلا مشكل.
+- الأوقات: YT2_PUBLISH_HOURS (بتوقيت الجزائر، الافتراضي 10,13,16,19,22) في النهار اللي بعد يوم السنابات.
+  إذا وقت فات (تشغيل يدوي في النهار) ناخذو الوقت اللي بعدو.
+- الحصة: كل توكن = مشروع Google = حصة يومية. كي توكن يكمّل حصتو نروحو للي بعدو.
+"""
+import os
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+ALGERIA_TZ = timezone(timedelta(hours=1))
+DEFAULT_HOURS = "10,13,16,19,22"
+CATEGORY = os.environ.get("YT2_CATEGORY_ID", "24")  # 24 = Entertainment
+MIN_LEAD = timedelta(minutes=20)  # يوتيوب يحب publishAt في المستقبل (الرفع ياخذ شوية وقت)
+
+
+class YouTube2Error(RuntimeError):
+    pass
+
+
+def channel_id():
+    return os.environ.get("YOUTUBE2_CHANNEL_ID", "").strip()
+
+
+def publish_hours():
+    hours = []
+    for part in os.environ.get("YT2_PUBLISH_HOURS", DEFAULT_HOURS).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        hour, _, minute = part.partition(":")
+        try:
+            h, m = int(hour), int(minute or 0)
+        except ValueError:
+            continue
+        if 0 <= h < 24 and 0 <= m < 60:
+            hours.append((h, m))
+    return sorted(set(hours)) or [(10, 0), (13, 0), (16, 0), (19, 0), (22, 0)]
+
+
+def schedule(date_str, count, now=None):
+    """أوقات النشر (بتوقيت الجزائر) لـ count مقاطع: النهار اللي بعد يوم السنابات، ومن بعد اللي بعدو."""
+    now = now or datetime.now(ALGERIA_TZ)
+    day = datetime.strptime(date_str, "%Y-%m-%d").replace(tzinfo=ALGERIA_TZ) + timedelta(days=1)
+    slots = []
+    for extra_day in range(0, 30):
+        for hour, minute in publish_hours():
+            moment = day + timedelta(days=extra_day, hours=hour, minutes=minute)
+            if moment >= now + MIN_LEAD:
+                slots.append(moment)
+                if len(slots) == count:
+                    return slots
+    return slots
+
+
+def read_caption(clip):
+    """من clip_NN.txt: السطر الأول عنوان، الأخير هاشتاغات، والوسط وصف."""
+    try:
+        lines = [l.strip() for l in Path(clip.caption_file).read_text(encoding="utf-8").splitlines() if l.strip()]
+    except OSError:
+        lines = []
+    title = (clip.title or (lines[0] if lines else "")).strip()
+    hashtags = lines[-1] if lines and lines[-1].startswith("#") else ""
+    body = [l for l in lines if l not in (title, hashtags)]
+    return title, "\n".join(body), hashtags
+
+
+def build_body(clip, publish_at):
+    title, text, hashtags = read_caption(clip)
+    if "#shorts" not in hashtags.lower():
+        hashtags = (hashtags + " #Shorts").strip()
+    full_title = f"{title} #Shorts" if len(title) <= 92 else title
+    tags = [t.lstrip("#").replace("_", " ") for t in hashtags.split() if t.startswith("#")]
+    return {
+        "snippet": {
+            "title": full_title[:100],
+            "description": "\n\n".join(p for p in (text, hashtags) if p)[:4900],
+            "tags": list(dict.fromkeys(tags))[:15],
+            "categoryId": CATEGORY,
+            "defaultLanguage": "ar",
+            "defaultAudioLanguage": "ar",
+        },
+        "status": {
+            "privacyStatus": "private",  # شرط يوتيوب باش publishAt يخدم
+            "publishAt": publish_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "selfDeclaredMadeForKids": False,
+        },
+    }
+
+
+def _tokens(channel):
+    from webapp.youtube_service import _get_all_tokens_for_channel, get_user_id, is_token_usable
+
+    user_id = get_user_id()
+    return [t for t in _get_all_tokens_for_channel(channel, user_id)
+            if t.exists() and is_token_usable(t, user_id)]
+
+
+def _upload_one(youtube, path, body):
+    from googleapiclient.http import MediaFileUpload
+
+    media = MediaFileUpload(str(path), mimetype="video/mp4", chunksize=8 * 1024 * 1024, resumable=True)
+    request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
+    response = None
+    while response is None:
+        _, response = request.next_chunk()
+    return response["id"]
+
+
+def upload_clips(clips, date_str, log, upload_log=None, report=None):
+    """يرفع المقاطع اللي ما ترفعوش. يرجّع عدد اللي ترفعو. ما يطيّحش التشغيل."""
+    channel = channel_id()
+    if not channel:
+        return 0
+    from webapp.youtube_service import get_user_id, get_youtube_service, update_token_status
+
+    pending = [c for c in clips if not (upload_log and upload_log.keys_done(c.keys))]
+    if not pending:
+        log("ℹ️ يوتيوب 2: كل المقاطع ترفعو من قبل.")
+        return 0
+    tokens = _tokens(channel)
+    if not tokens:
+        log(f"⚠️ يوتيوب 2: ما كانش توكن للقناة {channel}. اربطها بـ connect_youtube.py وحدّث TOKENS_BUNDLE.")
+        return 0
+
+    slots = schedule(date_str, len(pending))
+    user_id = get_user_id()
+    uploaded, index = 0, 0
+    youtube = None
+    for clip, publish_at in zip(pending, slots):
+        body = build_body(clip, publish_at)
+        while True:
+            if youtube is None:
+                if index >= len(tokens):
+                    log("⚠️ يوتيوب 2: كل التوكنات كمّلو الحصة ولا خسرو. نكمّلو غدوة.")
+                    return uploaded
+                youtube, error = get_youtube_service(channel_id=channel, token_path_override=tokens[index])
+                if error:
+                    log(f"⚠️ يوتيوب 2: {tokens[index].name}: {error[:160]}")
+                    youtube, index = None, index + 1
+                    continue
+            try:
+                video_id = _upload_one(youtube, clip.video, body)
+            except Exception as error:  # الحصة ولا توكن ميت → التوكن اللي بعدو
+                text = str(error).lower()
+                if "quotaexceeded" in text or "uploadlimitexceeded" in text:
+                    update_token_status(tokens[index], "cooldown", user_id=user_id, cooldown_hours=24)
+                    log(f"⏳ يوتيوب 2: {tokens[index].name} كمّل الحصة، نجرّبو اللي بعدو.")
+                elif "invalid_grant" in text or "deleted_client" in text:
+                    update_token_status(tokens[index], "invalid", user_id=user_id)
+                    log(f"⚠️ يوتيوب 2: {tokens[index].name} ما بقاش صالح.")
+                else:
+                    log(f"⚠️ يوتيوب 2: {clip.video.name} ما ترفعش: {str(error)[:200]}")
+                    break  # مشكل في المقطع ماشي في التوكن: نفوتو للمقطع الجاي
+                youtube, index = None, index + 1
+                continue
+            uploaded += 1
+            when = publish_at.strftime("%m-%d %H:%M")
+            log(f"✅ يوتيوب 2: {clip.video.name} → https://youtu.be/{video_id} (⏰ {when})")
+            if upload_log:
+                upload_log.mark_done(clip.video, date_str, ref=video_id)
+            if report:
+                report.add(f"✅ يوتيوب 2 ({when}): {body['snippet']['title']}")
+                report.add(f"🔗 https://youtu.be/{video_id}")
+            break
+    return uploaded
