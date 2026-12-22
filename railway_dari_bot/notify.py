@@ -36,7 +36,8 @@ class Report:
         minutes = int((time.time() - self.started) // 60)
         name = DESTINATION_NAMES.get(self.destination, self.destination)
         status = "✅ كمل بنجاح" if ok else "❌ طاح"
-        head = [f"🤖 بوت ضاري الفلاح — {name}", f"📅 {self.date_str or '—'} | ⏱️ {minutes} دقيقة", status]
+        title = os.environ.get("REPORT_TITLE", "").strip() or "بوت ضاري الفلاح"
+        head = [f"🤖 {title} — {name}", f"📅 {self.date_str or '—'} | ⏱️ {minutes} دقيقة", status]
         if reason:
             head.append(f"السبب: {reason}")
         body = self.lines or ["(ما كان حتى حدث مهم)"]

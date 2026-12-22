@@ -4,6 +4,7 @@ __author__ = "https://codeberg.org/allendema"
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -17,6 +18,8 @@ from download_tracker import is_downloaded, mark_downloaded
 
 # كود الخروج كي Snapchat يسدّ السيرفر (403/429) — auto_dari يفهمو وما يعاودش يطلب
 BLOCKED_EXIT = 3
+# الحساب كاين بصح ما عندوش ستوري درك (ماشي خطأ)
+NO_STORY_EXIT = 4
 
 # Fix Unicode print on Windows console
 if sys.platform == "win32":
@@ -369,10 +372,22 @@ def _fetch_round(label):
 			print(f"OK: {url} ({via})")
 			return data, statuses
 
+		if _is_profile_page(r.content):
+			# صفحة الحساب الصحيحة (العنوان فيه @username) بلا ستوري: ماشي حجب، ما نعاودوش
+			print(f"[{label}] {url} -> profile found, no active story ({via})")
+			statuses.append("nostory")
+			return None, statuses
 		print(f"{RED} [{label}] {url} -> no story data in page ({via})")
 		_save_debug(url, r)
 		statuses.append(r.status_code)
 	return None, statuses
+
+
+def _is_profile_page(content):
+	"""صفحة Snapchat تاع الحساب نفسو؟ (العنوان فيه «(@username)»، ماشي صفحة Spotlight عامة)."""
+	match = re.search(rb"<title[^>]*>(.*?)</title>", content or b"", re.S | re.I)
+	title = match.group(1).decode("utf-8", "replace").lower() if match else ""
+	return f"@{username.lower()}" in title
 
 
 def get_json():
@@ -388,6 +403,9 @@ def get_json():
 		data, statuses = _fetch_round(str(attempt))
 		if data:
 			return data
+		if "nostory" in statuses:
+			print("No active story on this account right now.")
+			sys.exit(NO_STORY_EXIT)
 		blocked = bool(statuses) and all(s in snap_net.BLOCK_CODES for s in statuses)
 		if blocked:
 			print(f"{RED} Snapchat blocked this server (HTTP {statuses[0]}) - no more retries from this IP.")

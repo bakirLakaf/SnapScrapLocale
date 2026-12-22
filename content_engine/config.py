@@ -59,6 +59,11 @@ MIN_SCORE = env_float("MIN_SCORE", 5)              # Gemini يعطي نقطة م
 INFLUENCER_NAME = env("INFLUENCER_NAME", "ضاري الفلاح")
 SNAP_HANDLE = env("SNAP_USERNAME", "dary_1256")
 SERIES_NAME = env("SERIES_NAME", "يوميات ضاري")
+# جنسية المؤثر (صفة تنتهي بـ ي): تحدّد اللهجة في العناوين والترجمة. سعودي → «باللهجة السعودية»
+ORIGIN = env("CLIP_ORIGIN", "سعودي").strip()
+DIALECT = f"ال{ORIGIN}ة" if ORIGIN.endswith("ي") else ORIGIN
+# وصف قصير للمحتوى يساعد Gemini يختار القصص
+CONTENT_HINT = env("CLIP_CONTEXT", "سوالف وجلسات مع ربعه (خيمة، بر، سيارة، قهوة)")
 BASE_HASHTAGS = env("CLIP_HASHTAGS", "#ضاري_الفلاح #سنابات #السعودية #fyp")
 # ذكر حساب السناب (dary_1256) فوق الفيديو وفي الوصف: مطفي. 1 = يرجع في الزوج.
 SHOW_CREDIT = env("SHOW_CREDIT", "0") == "1"

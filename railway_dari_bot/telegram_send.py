@@ -78,13 +78,19 @@ def part_number(path, default):
     return int(match.group(1)) if match else default
 
 
+def button_data(run_id, clip):
+    """callback_data تاع الزر. البوت 2 (عدة حسابات) يزيد اسم الحساب: t2:<تشغيل>:<حساب>:<مقطع>."""
+    account = os.environ.get("CLIP_ACCOUNT", "").strip()
+    return f"t2:{run_id}:{account}:{clip}" if account else f"tt:{run_id}:{clip}"
+
+
 def tiktok_button(path):
     """زر «📲 ابعثو لتيك توك» تحت المقطع. بوت Cloudflare يقرا callback_data ويشعل tiktok_send.yml."""
     run_id = os.environ.get("GITHUB_RUN_ID", "")
     if not run_id:
         return None
     return json.dumps({"inline_keyboard": [[
-        {"text": "📲 ابعثو لتيك توك", "callback_data": f"tt:{run_id}:{path.name}"},
+        {"text": "📲 ابعثو لتيك توك", "callback_data": button_data(run_id, path.name)},
     ]]})
 
 
