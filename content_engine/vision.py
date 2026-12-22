@@ -30,7 +30,7 @@ SCHEMA = {
     "required": ["snaps"],
 }
 
-PROMPT = """قدامك صورة وحدة من كل سناب (سنابات سناب شات لمؤثر سعودي، بالترتيب). قبل كل صورة رقم السناب.
+PROMPT = """قدامك صورة وحدة من كل سناب (سنابات سناب شات لمؤثر __ORIGIN__، بالترتيب). قبل كل صورة رقم السناب.
 لكل سناب رجّع:
 - caption: الكتابة اللي حاطها صاحب السناب فوق الفيديو، بالضبط كما هي (حروف وإيموجي بنفس الترتيب).
   إذا ما فيه كتابة رجّع "". لا تكتب أسماء التطبيقات أو الوقت أو كتابة المكان (لوحات، شاشات).
@@ -62,7 +62,7 @@ def describe_snaps(snaps, state, log=print):
     batch = max(5, config.VISION_BATCH)
     for start in range(0, len(missing), batch):
         group = missing[start:start + batch]
-        parts = [text_part(PROMPT)]
+        parts = [text_part(PROMPT.replace("__ORIGIN__", config.ORIGIN))]
         sent = []
         for snap in group:
             frame = snap_frame(snap)

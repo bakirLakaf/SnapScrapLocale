@@ -1,0 +1,153 @@
+name: SnapScrap البوت 2 (عدة حسابات)
+
+# البوت 2: حسابات Snapchat تزيدهم من تيليغرام (/add في البوت 2).
+# بوت Cloudflare يكتب الحسابات والوقت في GitHub Variable اسمها BOT2_SETTINGS، ويشعل هذا الـ workflow
+# في الوقت اللي اخترتو (/time). كل حساب يخدم في سيرفر تاعو: تحميل ← مونتاج ← البوت 2 بزر تيك توك.
+on:
+  workflow_dispatch:
+    inputs:
+      accounts:
+        description: 'الحسابات: all = الكل، ولا يوزرات مفرّقين بفاصلة'
+        required: false
+        default: 'all'
+        type: string
+      force:
+        description: 'عاود اختار وابعث مقاطع اليوم حتى لو تبعثو من قبل'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: snapscrap-bot2
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - id: plan
+        env:
+          SETTINGS: ${{ vars.BOT2_SETTINGS }}
+          WANTED: ${{ inputs.accounts }}
+        run: python3 .github/scripts/bot2_plan.py
+
+  clips:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    name: ${{ matrix.account.user }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      # زوج حسابات في نفس الوقت برك: Gemini المجاني و Snapchat ما يحبوش بزاف في خطرة
+      max-parallel: 2
+      matrix:
+        account: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            content_engine/requirements.txt
+
+      # كل حساب عندو سجل وحالة تاعو (باش ما يتعاودش نفس المقطع)
+      - name: Restore account state
+        uses: actions/cache/restore@v4
+        with:
+          path: state/
+          key: bot2-${{ matrix.account.user }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: bot2-${{ matrix.account.user }}-
+
+      - name: Prepare state folder
+        run: mkdir -p state && touch state/.keep
+
+      - name: Install ffmpeg + fonts
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-noto-core
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt -r content_engine/requirements.txt
+
+      - name: Cache Whisper model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-${{ vars.WHISPER_MODEL || 'medium' }}-v1
+
+      - name: Connect Tailscale (home fallback)
+        if: vars.TAILSCALE_EXIT_NODE != ''
+        continue-on-error: true
+        uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+          hostname: snapscrap-bot2-${{ github.run_id }}
+
+      - name: Download, edit and send to bot 2
+        env:
+          SNAP_UPLOAD_DESTINATION: telegram
+          SNAP_USERNAME: ${{ matrix.account.user }}
+          INFLUENCER_NAME: ${{ matrix.account.name }}
+          CLIP_ORIGIN: ${{ matrix.account.origin }}
+          SERIES_NAME: ${{ matrix.account.series }}
+          CLIP_HASHTAGS: ${{ matrix.account.hashtags }}
+          TELEGRAM_HASHTAGS: ${{ matrix.account.hashtags }}
+          WHISPER_PROMPT: ${{ matrix.account.whisper_prompt }}
+          CLIP_CONTEXT: ${{ matrix.account.context }}
+          REPORT_TITLE: البوت 2 · ${{ matrix.account.name }}
+          # الزر تحت كل مقطع: t2:<التشغيل>:<الحساب>:<المقطع> → حساب تيك توك الثاني
+          CLIP_ACCOUNT: ${{ matrix.account.user }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.BOT2_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          CONTENT_ENGINE: '1'
+          ENGINE_FALLBACK: '0'   # بلا الدمج القديم (كل 7 سنابات): بزاف مقاطع
+          TIKTOK_UPLOAD: '1'     # الأزرار
+          TIKTOK_AUTO: '0'
+          MAX_CLIPS: ${{ vars.BOT2_MAX_CLIPS || '3' }}
+          FORCE_RESEND: ${{ inputs.force && '1' || '0' }}
+          DELETE_AFTER_UPLOAD: '0'
+          FFMPEG_THREADS: '4'
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          WHISPER_MODEL: ${{ vars.WHISPER_MODEL }}
+          TAILSCALE_EXIT_NODE: ${{ vars.TAILSCALE_EXIT_NODE }}
+        run: python railway_dari_bot/auto_dari.py
+
+      - name: Save account state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state/
+          key: bot2-${{ matrix.account.user }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # زر «📲 ابعثو لتيك توك» يجيب المقطع من هنا (7 أيام)
+      - name: Save clips
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clips-${{ matrix.account.user }}
+          path: |
+            stories/merged/**/clip_*.mp4
+            stories/merged/**/clip_*.txt
+            stories/merged/**/clips.json
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Upload debug pages
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snap-debug-${{ matrix.account.user }}
+          path: debug/
+          if-no-files-found: ignore
+          retention-days: 3

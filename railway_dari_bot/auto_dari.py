@@ -73,6 +73,8 @@ DOWNLOAD_STATUS_MAX_AGE = 3 * 3600
 DOWNLOAD_ONLY = os.environ.get("SNAP_DOWNLOAD_ONLY", "0").strip() == "1"
 # SnapScrap.py يخرج بهاذ الكود كي Snapchat يسدّ السيرفر (403)
 BLOCKED_EXIT = 3
+# SnapScrap.py: الحساب كاين بصح ما عندوش ستوري (ماشي خطأ)
+NO_STORY_EXIT = 4
 BLOCKED_REASON = ("Snapchat سدّ سيرفرات GitHub (403). البوت ما عاودش يطلب باش ما يزيدش يتعلّم عليه. "
                   "الحل: Tailscale من PC الدار (شوف README)، ولا استنى يتنحّى الحجب.")
 CLIENT_SECRETS_DIR = REPO_ROOT / "webapp" / "client_secrets"
@@ -510,6 +512,8 @@ def download_snaps(date_str):
         if status and status.get("rc") == BLOCKED_EXIT:
             log(f"ℹ️ Snapchat سدّنا قبل شوية ({status.get('by')}) — ما نعاودوش نطلبو.")
             return BLOCKED_EXIT
+        if status and status.get("rc") == NO_STORY_EXIT:
+            return NO_STORY_EXIT
 
     dl_env = None
     if FORCE_RELOAD:
@@ -562,7 +566,7 @@ def main():
         except TikTokError as error:
             raise SystemExit(str(error)) from None
 
-    log("🚀 بدء بوت ضاري الفلاح اليومي")
+    log(f"🚀 بدء بوت {INFLUENCER_NAME} اليومي")
     log(f"   الحساب: {SNAP_USERNAME} | القناة: {CHANNEL_ID}")
 
     # 0. استرجاع التوكنات + حد خيوط ffmpeg
@@ -580,6 +584,9 @@ def main():
 
     # 1. التحميل (ولا ناخذو اللي تحمّل قبل)
     code = download_snaps(date_str)
+    if code == NO_STORY_EXIT:
+        log("ℹ️ ما كانش ستوري في هاذ الحساب درك. ما كان والو نديرو.")
+        return
     if code == BLOCKED_EXIT:
         log("❌ Snapchat رجّع 403: سدّ سيرفرات GitHub.")
         raise SystemExit(BLOCKED_REASON)
@@ -589,6 +596,9 @@ def main():
     raw_dir = STORIES_DIR / "not merged" / SNAP_USERNAME / date_str
     snaps = len(list(raw_dir.glob("*.mp4"))) if raw_dir.is_dir() else 0
     log(f"📥 تحمّلو {snaps} سنابات.")
+    if snaps == 0 and os.environ.get("ENGINE_FALLBACK", "1").strip() == "0":
+        log("ℹ️ ما كانش ستوري في هاذ الحساب اليوم.")
+        return
 
     if telegram_only and CONTENT_ENGINE:
         log("🧠 المونتاج الذكي مشعول (CONTENT_ENGINE=1).")
@@ -596,6 +606,8 @@ def main():
             if DELETE_AFTER_UPLOAD:
                 cleanup_account(date_str)
             return
+        if os.environ.get("ENGINE_FALLBACK", "1").strip() == "0":  # البوت 2: بلا الدمج القديم (بزاف مقاطع)
+            raise SystemExit("المونتاج الذكي ما طلّع حتى مقطع.")
         log("⚠️ نرجعو للدمج القديم (كل 7 سنابات) باش النهار ما يروحش.")
 
     merge_command = [

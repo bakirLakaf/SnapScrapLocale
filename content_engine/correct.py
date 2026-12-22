@@ -37,7 +37,7 @@ SCHEMA = {
     "required": ["lines"],
 }
 
-PROMPT = """هذا صوت مقطع تيك توك من سنابات {name} (سعودي) مع ربعه. المطلوب: تفريغ كامل ودقيق لكل الكلام اللي ينقال في الصوت.
+PROMPT = """هذا صوت مقطع تيك توك من سنابات {name} ({origin}) مع ربعه. المطلوب: تفريغ كامل ودقيق لكل الكلام اللي ينقال في الصوت.
 
 معلومات تساعدك تفهم السياق:
 {context}
@@ -47,7 +47,7 @@ PROMPT = """هذا صوت مقطع تيك توك من سنابات {name} (سع�
 
 القواعد:
 1. اكتب كل كلام مفهوم ينقال في الصوت من البداية للنهاية، حتى اللي Whisper ما كتبوش أو كتبه غلط.
-2. اكتب باللهجة السعودية كما انقال بالضبط. لا تحوله فصحى، لا تترجم، لا تلخص.
+2. اكتب باللهجة {dialect} كما انقال بالضبط. لا تحوله فصحى، لا تترجم، لا تلخص.
 3. استعمل السياق (موضوع القصة، الكتابة، الكلام قبل وبعد) حتى تفهم الكلمات الغير واضحة وتختار الكلمة الصحيحة.
 4. إذا كلمة صعبة، اكتب أقرب كلمة منطقية حسب السياق. لكن لا تخترع جمل كاملة ما انقالت.
 5. كل سطر = جملة قصيرة (حتى 8 كلمات) مع start و end بالثواني من بداية الصوت. الأسطر بالترتيب وما يتداخلوش.
@@ -158,7 +158,8 @@ def correct_lines(segments, lines, state, clip_key, work_dir, log=print, context
         return cached
 
     whisper = "\n".join(f"[{l['start']:.1f}-{l['end']:.1f}] {l['text']}" for l in lines) or "(Whisper ما كتب والو)"
-    prompt = PROMPT.format(name=config.INFLUENCER_NAME, context=context or "-", whisper=whisper)
+    prompt = PROMPT.format(name=config.INFLUENCER_NAME, origin=config.ORIGIN, dialect=config.DIALECT,
+                           context=context or "-", whisper=whisper)
     try:
         wav = extract_audio(segments, work_dir / f"{key}.wav")
         data = generate([text_part(prompt), media_part(wav.read_bytes(), "audio/wav")],

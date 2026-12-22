@@ -17,6 +17,21 @@ on:
         description: 'رقم رسالة الفيديو في تيليغرام (باش نبدّلو الزر)'
         required: false
         type: string
+      artifact:
+        description: 'اسم الـ ZIP (dari-shorts لضاري، clips-<حساب> للبوت 2)'
+        required: false
+        default: 'dari-shorts'
+        type: string
+      profile:
+        description: 'main = البوت الأول وحساب تيك توك الأول، bot2 = البوت 2 وحساب تيك توك الثاني'
+        required: false
+        default: 'main'
+        type: string
+      account:
+        description: 'حساب Snapchat (البوت 2 برك، باش الزر يرجع صحيح)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -46,8 +61,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: state/
-          key: upload-log-telegram-tt-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: upload-log-telegram-
+          key: ${{ inputs.profile == 'bot2' && 'bot2-tiktok' || 'upload-log-telegram' }}-tt-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ inputs.profile == 'bot2' && 'bot2-tiktok' || 'upload-log-telegram' }}-
 
       - name: Prepare upload log folder
         run: mkdir -p state && touch state/.keep
@@ -56,7 +71,7 @@ jobs:
         continue-on-error: true  # إذا الـ ZIP راح، السكربت يقول لك في تيليغرام
         uses: actions/download-artifact@v4
         with:
-          name: dari-shorts
+          name: ${{ inputs.artifact || 'dari-shorts' }}
           run-id: ${{ inputs.run_id }}
           github-token: ${{ github.token }}
           path: dl
@@ -66,11 +81,14 @@ jobs:
           CLIP_NAME: ${{ inputs.clip }}
           SOURCE_RUN_ID: ${{ inputs.run_id }}
           TG_MESSAGE_ID: ${{ inputs.msg }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CLIP_ACCOUNT: ${{ inputs.profile == 'bot2' && inputs.account || '' }}
+          # البوت 2 يبعث لحساب تيك توك الثاني ويجاوب في البوت 2
+          TELEGRAM_BOT_TOKEN: ${{ inputs.profile == 'bot2' && secrets.BOT2_TOKEN || secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
           TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
-          TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
+          TIKTOK_REFRESH_TOKEN: ${{ inputs.profile == 'bot2' && secrets.TIKTOK2_REFRESH_TOKEN || secrets.TIKTOK_REFRESH_TOKEN }}
+          TIKTOK_TOKEN_SECRET: ${{ inputs.profile == 'bot2' && 'TIKTOK2_REFRESH_TOKEN' || 'TIKTOK_REFRESH_TOKEN' }}
           TIKTOK_SECRET_WRITER: ${{ secrets.TIKTOK_SECRET_WRITER }}
         run: python railway_dari_bot/tiktok_send_one.py dl
 
@@ -79,4 +97,4 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: state/
-          key: upload-log-telegram-tt-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ inputs.profile == 'bot2' && 'bot2-tiktok' || 'upload-log-telegram' }}-tt-${{ github.run_id }}-${{ github.run_attempt }}
