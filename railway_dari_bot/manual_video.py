@@ -6,20 +6,24 @@ workflow: .github/workflows/manual_clip.yml (بوت Cloudflare يشعلو كي �
   1. التحميل:
      - فيديو تيليغرام حتى 20 MB: Bot API العادي.
      - فوق 20 MB (حتى 2 GB): Telethon بـ TELEGRAM_API_ID و TELEGRAM_API_HASH (من my.telegram.org).
-     - رابط (يوتيوب، تيك توك، Google Drive...): yt-dlp.
+     - رابط (فيسبوك، يوتيوب، تيك توك، Google Drive...): yt-dlp ببصمة Chrome.
+       فيسبوك: روابط المشاركة تتصلح، وإذا yt-dlp طاح نجيبو الفيديو من الصفحة مباشرة.
   2. المونتاج: content_engine.build_single_clip — الفيديو كامل بلا قص + عنوان + ترجمة + بداية قوية.
   3. تيليغرام بزر «📲 ابعثو لتيك توك»، وقناة يوتيوب 2 إذا مشعولة (كيما مقاطع الليل).
 
 المتغيرات: VIDEO_SOURCE (telegram/url)، TG_FILE_ID، TG_FILE_SIZE، TG_MESSAGE_ID، VIDEO_URL، VIDEO_NOTE، FORCE_RESEND.
 """
 import asyncio
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import time
+from html import unescape as html_unescape
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import auto_dari as ad  # noqa: E402  (log، التقرير، السجلات، يوتيوب 2)
@@ -99,12 +103,80 @@ def download_mtproto(message_id, dest):
     return dest
 
 
+FB_HOSTS = ("facebook.com", "fb.watch", "fb.com", "fb.gg")
+FB_KEYS = ("browser_native_hd_url", "playable_url_quality_hd", "hd_src",
+           "browser_native_sd_url", "playable_url", "sd_src")
+
+
+def is_facebook(url):
+    host = urlparse(url).netloc.lower().split(":")[0]
+    return any(host == h or host.endswith("." + h) for h in FB_HOSTS)
+
+
+def _fb_get(url, **kw):
+    """طلب ببصمة Chrome (فيسبوك يسدّ بصمة Python كيما Snapchat)."""
+    from curl_cffi import requests as cffi_requests
+
+    return cffi_requests.get(url, impersonate="chrome", timeout=30, allow_redirects=True,
+                             headers={"Accept-Language": "ar,en;q=0.8"}, **kw)
+
+
+def resolve_facebook(url):
+    """روابط المشاركة (facebook.com/share/r/…، fb.watch/…) ← الرابط الأصلي (reel/… ولا watch?v=…).
+
+    يرجّع (الرابط، الصفحة) — الصفحة نستعملوها إذا yt-dlp طاح.
+    """
+    try:
+        page = _fb_get(url)
+    except Exception as error:
+        log(f"⚠️ فيسبوك: ما قدرتش نفتح الرابط ({type(error).__name__}).")
+        return url, ""
+    final, html = str(page.url), page.text or ""
+    nxt = parse_qs(urlparse(final).query).get("next")
+    if nxt:  # صفحة الدخول: الرابط الحقيقي في next=
+        final = unquote(nxt[0])
+    if "/login" in final or "/share/" in final or "fb.watch" in final:
+        meta = re.search(r'<meta[^>]+property="og:url"[^>]+content="([^"]+)"', html) \
+            or re.search(r'<link[^>]+rel="canonical"[^>]+href="([^"]+)"', html)
+        if meta:
+            final = html_unescape(meta.group(1))
+    if final != url:
+        log(f"🔗 فيسبوك: {final[:90]}")
+    return final, html
+
+
+def scrape_facebook(html, raw_dir):
+    """إذا yt-dlp طاح: رابط الفيديو المباشر اللي فيسبوك يحطو في الصفحة (hd ولا sd)."""
+    for key in FB_KEYS:
+        match = re.search(rf'"{key}"\s*:\s*"([^"]+)"', html or "")
+        if not match:
+            continue
+        try:
+            video_url = json.loads(f'"{match.group(1)}"')
+        except ValueError:
+            continue
+        dest = raw_dir / "source.mp4"
+        response = _fb_get(video_url, stream=True)
+        if response.status_code != 200:
+            continue
+        with open(dest, "wb") as out:
+            for chunk in response.iter_content(chunk_size=1024 * 1024):
+                out.write(chunk)
+        if dest.stat().st_size > 100_000:
+            log(f"✅ فيسبوك: تحمّل مباشرة ({key.replace('_', ' ')}).")
+            return dest
+    return None
+
+
 def download_url(url, raw_dir):
-    """يوتيوب، تيك توك، Google Drive... بـ yt-dlp."""
+    """يوتيوب، تيك توك، Google Drive... بـ yt-dlp. فيسبوك: نصلحو رابط المشاركة قبل، وإذا طاح نجيبو الفيديو من الصفحة."""
     try:
         import yt_dlp
     except ImportError:
         raise ManualError("yt-dlp ماهوش مثبّت.") from None
+    page = ""
+    if is_facebook(url):
+        url, page = resolve_facebook(url)
     options = {
         "outtmpl": str(raw_dir / "source.%(ext)s"),
         "format": "bv*[height<=1920]+ba/b[height<=1920]/bv*+ba/b",
@@ -116,10 +188,30 @@ def download_url(url, raw_dir):
         "retries": 3,
     }
     try:
+        from yt_dlp.networking.impersonate import ImpersonateTarget
+
+        options["impersonate"] = ImpersonateTarget("chrome")  # بصمة Chrome (curl_cffi)
+    except ImportError:
+        pass
+    info = None
+    try:
         with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(url, download=True)
     except Exception as error:
         text = str(error)
+        if is_facebook(url):
+            log(f"⚠️ yt-dlp ما قدرش على فيسبوك ({text[:120]}) — نجرّبو من الصفحة مباشرة.")
+            if not page:
+                try:
+                    page = _fb_get(url).text
+                except Exception:
+                    page = ""
+            direct = scrape_facebook(page, raw_dir)
+            if direct:
+                return direct, ""
+            raise ManualError(
+                "فيسبوك ما خلّاناش نحمّلو الفيديو (ساعات يطلب الدخول لسيرفرات GitHub). "
+                "الحل: حمّل الفيديو في تيليفونك من فيسبوك وابعثو للبوت كفيديو.") from None
         hint = ""
         if "Sign in" in text or "bot" in text.lower() or "403" in text:
             hint = " (الموقع سدّ سيرفر GitHub. ابعث الفيديو نفسو للبوت بلاصة الرابط.)"

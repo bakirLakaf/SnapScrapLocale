@@ -421,6 +421,6 @@ async function manualLink(env, message, url) {
   return tg(env, "sendMessage", {
     chat_id: chatId, reply_to_message_id: message.message_id,
     text: `🔗 نحمّلو الفيديو من الرابط ونعدّلوه كامل بلا قص${force ? " (عاود)" : ""}…\n` +
-      "ℹ️ يوتيوب وتيك توك ساعات يسدّو سيرفرات GitHub: إذا طاح، ابعثلي الفيديو نفسو.",
+      "ℹ️ فيسبوك ويوتيوب ساعات يسدّو سيرفرات GitHub: إذا طاح، حمّل الفيديو في تيليفونك وابعثو نفسو.",
   });
 }
