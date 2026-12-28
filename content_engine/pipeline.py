@@ -119,6 +119,19 @@ def build_clips(raw_dir, out_dir, date_str, log=print, is_sent=None, force=False
         return EngineResult(mode=mode, snaps=len(snaps))
 
     # 4. المونتاج
+    return render_clips(clips, by_idx, transcripts, state, out_dir, log, is_sent=is_sent,
+                        mode=mode, started=started)
+
+
+def render_clips(clips, by_idx, transcripts, state, out_dir, log=print, is_sent=None,
+                 mode="gemini", started=None):
+    """المونتاج: لكل مقطع ترجمة مصححة + ASS + ffmpeg ← clip_NN.mp4 + clip_NN.txt + clips.json.
+
+    يستعملوه build_clips (سنابات الليل) و build_single_clip (فيديو من عندك).
+    """
+    started = started or time.time()
+    out_dir = Path(out_dir)
+    snaps = list(by_idx.values())
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in list(out_dir.glob("clip_*.mp4")) + list(out_dir.glob("clip_*.txt")):
         old.unlink()

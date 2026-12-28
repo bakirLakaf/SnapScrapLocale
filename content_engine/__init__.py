@@ -7,6 +7,8 @@
   4. subtitles.py   : يحضّر ملف ASS (العنوان + الشارة + الترجمة كلمة بكلمة).
   5. render.py      : FFmpeg يقص ويركّب ويحرق النص في الفيديو (ترميز واحد برك).
   6. pipeline.py    : يربط كلش ويرجّع المقاطع الجاهزة.
+  7. single.py      : فيديو واحد من عندك، كامل بلا قص (نفس العنوان والترجمة والبداية القوية).
 """
 
 from .pipeline import BuiltClip, EngineResult, build_clips  # noqa: F401
+from .single import build_single_clip  # noqa: F401,E402
