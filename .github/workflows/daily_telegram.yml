@@ -115,6 +115,10 @@ jobs:
           TIKTOK_UPLOAD: ${{ vars.TIKTOK_ENABLED }}   # 1 = زر «📲 ابعثو لتيك توك» تحت كل مقطع
           TIKTOK_AUTO: ${{ vars.TIKTOK_AUTO }}        # 1 = زيادة: أقوى 4 يروحو وحدهم
           TIKTOK_MAX_PER_RUN: '4'
+          # قناة يوتيوب الثانية: المقاطع المعدّلة Shorts مبرمجين (فارغ = ما نرفعوش)
+          YOUTUBE2_CHANNEL_ID: ${{ vars.YOUTUBE2_CHANNEL_ID }}
+          YT2_PUBLISH_HOURS: ${{ vars.YT2_PUBLISH_HOURS }}
+          TOKENS_BUNDLE: ${{ vars.YOUTUBE2_CHANNEL_ID != '' && secrets.TOKENS_BUNDLE || '' }}
           TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
           TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
           TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}

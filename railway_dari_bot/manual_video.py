@@ -1,0 +1,234 @@
+"""فيديو من عندك (تاع ضاري): تبعثو للبوت في تيليغرام ولا تبعث رابطو، ونفس خدمة الليل تتعاود عليه.
+
+workflow: .github/workflows/manual_clip.yml (بوت Cloudflare يشعلو كي تبعث فيديو ولا رابط).
+
+المراحل:
+  1. التحميل:
+     - فيديو تيليغرام حتى 20 MB: Bot API العادي.
+     - فوق 20 MB (حتى 2 GB): Telethon بـ TELEGRAM_API_ID و TELEGRAM_API_HASH (من my.telegram.org).
+     - رابط (يوتيوب، تيك توك، Google Drive...): yt-dlp.
+  2. المونتاج: content_engine.build_single_clip — الفيديو كامل بلا قص + عنوان + ترجمة + بداية قوية.
+  3. تيليغرام بزر «📲 ابعثو لتيك توك»، وقناة يوتيوب 2 إذا مشعولة (كيما مقاطع الليل).
+
+المتغيرات: VIDEO_SOURCE (telegram/url)، TG_FILE_ID، TG_FILE_SIZE، TG_MESSAGE_ID، VIDEO_URL، VIDEO_NOTE، FORCE_RESEND.
+"""
+import asyncio
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import auto_dari as ad  # noqa: E402  (log، التقرير، السجلات، يوتيوب 2)
+import telegram_send  # noqa: E402
+
+BOT_API_LIMIT = 20 * 1024 * 1024
+MAX_BYTES = 2000 * 1024 * 1024
+log = ad.log
+
+
+class ManualError(RuntimeError):
+    pass
+
+
+def work_dirs():
+    run = os.environ.get("GITHUB_RUN_ID") or time.strftime("%Y%m%d-%H%M%S")
+    raw = ad.STORIES_DIR / "manual" / run / "raw"
+    out = ad.STORIES_DIR / "merged" / ad.SNAP_USERNAME / f"manual-{run}"
+    shutil.rmtree(raw, ignore_errors=True)
+    raw.mkdir(parents=True, exist_ok=True)
+    return raw, out
+
+
+# ── التحميل ───────────────────────────────────────────────────────────────
+def download_bot_api(file_id, dest):
+    token, _ = telegram_send.settings()
+    info = telegram_send.call(token, "getFile", {"file_id": file_id})
+    path = info.get("file_path")
+    if not path:
+        raise ManualError("تيليغرام ما عطاش رابط الفيديو.")
+    import requests
+
+    url = f"https://api.telegram.org/file/bot{token}/{path}"
+    with requests.get(url, stream=True, timeout=120) as response:
+        if response.status_code != 200:
+            raise ManualError(f"تحميل الفيديو من تيليغرام طاح (HTTP {response.status_code}).")
+        with open(dest, "wb") as out:
+            for chunk in response.iter_content(1024 * 1024):
+                out.write(chunk)
+    return dest
+
+
+def download_mtproto(message_id, dest):
+    """فيديو فوق 20 MB: البوت يدخل بـ MTProto (Telethon) ويحمّل حتى 2 GB."""
+    api_id = os.environ.get("TELEGRAM_API_ID", "").strip()
+    api_hash = os.environ.get("TELEGRAM_API_HASH", "").strip()
+    if not (api_id.isdigit() and api_hash):
+        raise ManualError(
+            "الفيديو فوق 20 MB، والبوت ما يقدرش يحمّلو بلا TELEGRAM_API_ID و TELEGRAM_API_HASH "
+            "(من my.telegram.org ← API development tools، حطهم في GitHub Secrets). "
+            "ولا ابعث رابط الفيديو بلاصتو.")
+    from telethon import TelegramClient
+    from telethon.sessions import StringSession
+
+    token, _ = telegram_send.settings()
+
+    async def run():
+        client = TelegramClient(StringSession(), int(api_id), api_hash)
+        await client.start(bot_token=token)
+        try:
+            # البوتات يقدرو يجيبو رسالة بالرقم تاعها في المحادثات الخاصة بلا ما يحتاجو الشات
+            message = await client.get_messages(None, ids=int(message_id))
+            if not message or not message.media:
+                raise ManualError("ما لقيتش الفيديو في الرسالة (تمسحت؟).")
+            last = [0.0]
+
+            def progress(done, total):
+                if total and time.time() - last[0] > 15:
+                    last[0] = time.time()
+                    print(f"   ⬇️ {done / 1e6:.0f}/{total / 1e6:.0f} MB", flush=True)
+
+            await client.download_media(message, file=str(dest), progress_callback=progress)
+        finally:
+            await client.disconnect()
+
+    asyncio.run(run())
+    return dest
+
+
+def download_url(url, raw_dir):
+    """يوتيوب، تيك توك، Google Drive... بـ yt-dlp."""
+    try:
+        import yt_dlp
+    except ImportError:
+        raise ManualError("yt-dlp ماهوش مثبّت.") from None
+    options = {
+        "outtmpl": str(raw_dir / "source.%(ext)s"),
+        "format": "bv*[height<=1920]+ba/b[height<=1920]/bv*+ba/b",
+        "merge_output_format": "mp4",
+        "noplaylist": True,
+        "max_filesize": MAX_BYTES,
+        "quiet": True,
+        "no_warnings": True,
+        "retries": 3,
+    }
+    try:
+        with yt_dlp.YoutubeDL(options) as ydl:
+            info = ydl.extract_info(url, download=True)
+    except Exception as error:
+        text = str(error)
+        hint = ""
+        if "Sign in" in text or "bot" in text.lower() or "403" in text:
+            hint = " (الموقع سدّ سيرفر GitHub. ابعث الفيديو نفسو للبوت بلاصة الرابط.)"
+        raise ManualError(f"ما قدرتش نحمّل الرابط: {text[:200]}{hint}") from None
+    files = [p for p in raw_dir.glob("source.*") if p.suffix.lower() not in (".part", ".ytdl")]
+    if not files:
+        raise ManualError("الرابط ما فيهش فيديو.")
+    title = (info or {}).get("title") or ""
+    return max(files, key=lambda p: p.stat().st_size), title
+
+
+def to_mp4(src, raw_dir):
+    """المونتاج يقرا 1.mp4. ملفات أخرى (mov, mkv, webm) نحوّلوها."""
+    dest = raw_dir / "1.mp4"
+    ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+    if src.suffix.lower() == ".mp4":
+        src.rename(dest)
+        return dest
+    copy = subprocess.run([ffmpeg, "-y", "-v", "error", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?",
+                           "-c", "copy", "-movflags", "+faststart", str(dest)], capture_output=True)
+    if copy.returncode != 0:
+        encode = subprocess.run([ffmpeg, "-y", "-v", "error", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?",
+                                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac",
+                                 str(dest)], capture_output=True)
+        if encode.returncode != 0:
+            raise ManualError("الفيديو ما يتحوّلش لـ mp4: " + encode.stderr.decode(errors="replace")[-200:])
+    src.unlink(missing_ok=True)
+    return dest
+
+
+def fetch_video(raw_dir):
+    source = os.environ.get("VIDEO_SOURCE", "telegram").strip()
+    if source == "url":
+        url = os.environ.get("VIDEO_URL", "").strip()
+        if not re.match(r"^https?://", url):
+            raise ManualError("الرابط غالط.")
+        log(f"🔗 نحمّلو الرابط: {url[:80]}")
+        path, title = download_url(url, raw_dir)
+        return to_mp4(path, raw_dir), title
+    file_id = os.environ.get("TG_FILE_ID", "").strip()
+    if not file_id:
+        raise ManualError("ما كانش فيديو.")
+    size = int(os.environ.get("TG_FILE_SIZE") or 0)
+    if size > MAX_BYTES:
+        raise ManualError("الفيديو فوق 2 GB، تيليغرام ما يخليش البوت يحمّلو.")
+    dest = raw_dir / "source.mp4"
+    if size and size <= BOT_API_LIMIT:
+        download_bot_api(file_id, dest)
+    else:
+        try:
+            download_bot_api(file_id, dest)  # الحجم ساعات ما يجيش: نجرّبو العادي قبل
+        except Exception:
+            download_mtproto(os.environ.get("TG_MESSAGE_ID", "0"), dest)
+    return to_mp4(dest, raw_dir), ""
+
+
+# ── التسلسل ───────────────────────────────────────────────────────────────
+def main():
+    ad.REPORT.date_str = ad.snap_date_str()
+    date_str = ad.REPORT.date_str
+    telegram_send.settings()  # يطيح بكري إذا ما كانش توكن
+    note = " ".join(os.environ.get("VIDEO_NOTE", "").split())[:300]
+    raw_dir, out_dir = work_dirs()
+
+    started = time.time()
+    try:
+        video, link_title = fetch_video(raw_dir)
+    except ManualError as error:
+        raise SystemExit(str(error)) from None
+    size_mb = video.stat().st_size / 1e6
+    log(f"📥 الفيديو وصل ({size_mb:.0f} MB في {time.time() - started:.0f} ثانية).")
+    if link_title and not note:
+        note = link_title[:200]
+
+    from content_engine import build_single_clip
+
+    clip_log = ad.moment_log("telegram_clips")
+    yt2_log = ad.moment_log("youtube2_clips") if ad.YOUTUBE2_CHANNEL_ID else None
+
+    def is_sent(keys):
+        return clip_log.keys_done(keys) and (yt2_log is None or yt2_log.keys_done(keys))
+
+    result = build_single_clip(raw_dir, out_dir, date_str, log=log, note=note,
+                               is_sent=None if ad.FORCE_RESEND else is_sent)
+    if not result.clips:
+        if result.skipped:
+            return
+        raise SystemExit("المونتاج ما خرّجش مقطع من الفيديو.")
+    for clip in result.clips:
+        clip_log.keys[clip.video.name] = clip.keys
+    telegram_send.send_shorts([c.video for c in result.clips], log, name=ad.INFLUENCER_NAME,
+                              date_str=date_str, upload_log=None if ad.FORCE_RESEND else clip_log,
+                              mode_note="clips", tiktok_buttons=ad.TIKTOK_UPLOAD)
+    if ad.FORCE_RESEND:
+        for clip in result.clips:
+            clip_log.mark_done(clip.video, date_str)
+    if yt2_log is not None and hasattr(ad, "upload_clips_to_youtube2"):
+        ad.upload_clips_to_youtube2(result.clips, date_str, yt2_log)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except SystemExit as stop:
+        failed = stop.code not in (0, None)
+        ad.REPORT.send(ok=not failed, reason=stop.code if isinstance(stop.code, str) else "")
+        raise
+    except Exception as error:
+        ad.REPORT.send(ok=False, reason=f"خطأ غير متوقع: {type(error).__name__}: {error}")
+        raise
+    else:
+        ad.REPORT.send(ok=True)

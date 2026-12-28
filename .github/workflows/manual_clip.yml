@@ -1,0 +1,125 @@
+name: SnapScrap فيديو من عندك
+
+# تبعث فيديو (ولا رابط) لبوت Cloudflare في تيليغرام ← هو يشعل هذا الـ workflow.
+# الفيديو يتعدّل كامل بلا قص (عنوان + ترجمة + بداية قوية) ويرجعلك في تيليغرام بزر تيك توك.
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: 'telegram ولا url'
+        required: true
+        default: 'telegram'
+        type: string
+      file_id:
+        description: 'file_id تاع الفيديو في تيليغرام'
+        required: false
+        type: string
+      file_size:
+        description: 'الحجم بالبايت'
+        required: false
+        type: string
+      message_id:
+        description: 'رقم الرسالة (للفيديوهات فوق 20 MB)'
+        required: false
+        type: string
+      url:
+        description: 'رابط الفيديو (يوتيوب، تيك توك، Google Drive...)'
+        required: false
+        type: string
+      note:
+        description: 'ملاحظة/عنوان تقترحو (اختياري)'
+        required: false
+        type: string
+      force:
+        description: 'عاود اعمل وابعث حتى لو تبعث من قبل'
+        required: false
+        default: 'false'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  clip:
+    if: vars.TELEGRAM_ENABLED == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            content_engine/requirements.txt
+
+      # نفس السجل تاع مقاطع الليل: نفس الفيديو ما يتبعثش زوج مرات، وأرقام الحلقات تكمّل
+      - name: Restore upload log
+        uses: actions/cache/restore@v4
+        with:
+          path: state/
+          key: upload-log-telegram-manual-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: upload-log-telegram-
+
+      - name: Prepare state folder
+        run: mkdir -p state && touch state/.keep
+
+      - name: Install ffmpeg + fonts
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-noto-core
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt -r content_engine/requirements.txt "telethon>=1.36" cryptg "yt-dlp>=2025.1.1"
+
+      - name: Cache Whisper model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-${{ vars.WHISPER_MODEL || 'medium' }}-v1
+
+      - name: Download, edit and send
+        env:
+          SNAP_UPLOAD_DESTINATION: manual
+          VIDEO_SOURCE: ${{ inputs.source }}
+          TG_FILE_ID: ${{ inputs.file_id }}
+          TG_FILE_SIZE: ${{ inputs.file_size }}
+          TG_MESSAGE_ID: ${{ inputs.message_id }}
+          VIDEO_URL: ${{ inputs.url }}
+          VIDEO_NOTE: ${{ inputs.note }}
+          FORCE_RESEND: ${{ inputs.force == 'true' && '1' || '0' }}
+          # الفيديوهات فوق 20 MB: Telethon (my.telegram.org ← API development tools)
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          FFMPEG_THREADS: '4'
+          TIKTOK_UPLOAD: ${{ vars.TIKTOK_ENABLED }}   # زر «📲 ابعثو لتيك توك»
+          YOUTUBE2_CHANNEL_ID: ${{ vars.YOUTUBE2_CHANNEL_ID }}
+          YT2_PUBLISH_HOURS: ${{ vars.YT2_PUBLISH_HOURS }}
+          TOKENS_BUNDLE: ${{ vars.YOUTUBE2_CHANNEL_ID != '' && secrets.TOKENS_BUNDLE || '' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          WHISPER_MODEL: ${{ vars.WHISPER_MODEL }}
+          SERIES_NAME: ${{ vars.SERIES_NAME }}
+        run: python railway_dari_bot/manual_video.py
+
+      - name: Save upload log
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state/
+          key: upload-log-telegram-manual-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # زر تيك توك يجيب المقطع من هنا (نفس الاسم تاع مقاطع الليل)
+      - name: Save clip
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dari-shorts
+          path: |
+            stories/merged/**/clip_*.mp4
+            stories/merged/**/clip_*.txt
+            stories/merged/**/clips.json
+          retention-days: 7
+          if-no-files-found: ignore
