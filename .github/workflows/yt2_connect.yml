@@ -1,0 +1,51 @@
+name: SnapScrap ربط يوتيوب 2
+
+# ربط قناة يوتيوب 2 من التيليفون (بلا بايثون في الحاسوب). بوت Cloudflare يشعلو:
+#   /youtube2 في البوت          ← mode=links: يبعثلك روابط Google (🔑 1، 🔑 2 ...)
+#   تبعث رابط http://localhost… ← mode=code: يحفظ التوكن في سر YT2_TOKENS
+# الشرح كامل في railway_dari_bot/yt2_connect.py
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'links ولا code'
+        required: true
+        default: 'links'
+        type: string
+      url:
+        description: 'الرابط اللي نسختو من المتصفح (http://localhost...)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# وحدة بوحدة: باش زوج روابط ورا بعض ما يكتبوش السر في نفس الوقت
+concurrency:
+  group: yt2-connect
+  cancel-in-progress: false
+
+jobs:
+  connect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: المكتبات
+        run: pip install --quiet requests
+
+      # الرابط يتقرا من ملف الحدث داخل السكربت (ماشي من env) باش الكود ما يبانش في السجل
+      - name: الربط
+        env:
+          TOKENS_BUNDLE: ${{ secrets.TOKENS_BUNDLE }}
+          YT2_TOKENS: ${{ secrets.YT2_TOKENS }}
+          TIKTOK_SECRET_WRITER: ${{ secrets.TIKTOK_SECRET_WRITER }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          YOUTUBE2_CHANNEL_ID: ${{ vars.YOUTUBE2_CHANNEL_ID }}
+        run: python railway_dari_bot/yt2_connect.py
