@@ -26,7 +26,7 @@ class Report:
         self.date_str = ""
 
     def capture(self, message):
-        """تتنادى من log(): تحفظ غير الأسطر المهمة."""
+        """تتنادى من log(): تحفظ الأسطر المهمة برك."""
         if message.lstrip().startswith(REPORT_PREFIXES):
             self.lines.append(message.strip())
 
@@ -38,7 +38,8 @@ class Report:
         name = DESTINATION_NAMES.get(self.destination, self.destination)
         status = "✅ كمل بنجاح" if ok else "❌ طاح"
         title = os.environ.get("REPORT_TITLE", "").strip() or "بوت ضاري الفلاح"
-        head = [f"🤖 {title} — {name}", f"📅 {self.date_str or '—'} | ⏱️ {minutes} دقيقة", status]
+        where = "☁️ GitHub" if os.environ.get("GITHUB_ACTIONS") == "true" else "💻 الحاسوب"
+        head = [f"🤖 {title} — {name} ({where})", f"📅 {self.date_str or '—'} | ⏱️ {minutes} دقيقة", status]
         if reason:
             head.append(f"السبب: {reason}")
         body = self.lines or ["(ما كان حتى حدث مهم)"]
