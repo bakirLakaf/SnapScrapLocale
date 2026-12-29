@@ -84,17 +84,65 @@ def button_data(run_id, clip):
     return f"t2:{run_id}:{account}:{clip}" if account else f"tt:{run_id}:{clip}"
 
 
-def tiktok_button(path):
-    """زر «📲 ابعثو لتيك توك» تحت المقطع. بوت Cloudflare يقرا callback_data ويشعل tiktok_send.yml."""
+def youtube_button_data(run_id, clip):
+    """callback_data تاع زر «▶️ ابعث ليوتيوب» (فيديو من عندك): y2:<تشغيل>:<مقطع>."""
+    return f"y2:{run_id}:{clip}"
+
+
+def clip_buttons(path, tiktok=True, youtube=False):
+    """الأزرار تحت المقطع. بوت Cloudflare يقرا callback_data ويشعل tiktok_send.yml ولا yt2_send.yml.
+
+    مقاطع الليل: زر تيك توك برك (يوتيوب 2 يرفعهم وحدو).
+    فيديو من عندك: زوج أزرار، كل زر يبعث للبلاصة تاعو.
+    """
     run_id = os.environ.get("GITHUB_RUN_ID", "")
-    if not run_id:
+    if not run_id or not (tiktok or youtube):
         return None
-    return json.dumps({"inline_keyboard": [[
-        {"text": "📲 ابعثو لتيك توك", "callback_data": button_data(run_id, path.name)},
-    ]]})
+    row = []
+    if tiktok:
+        label = "📲 ابعث لتيك توك" if youtube else "📲 ابعثو لتيك توك"
+        row.append({"text": label, "callback_data": button_data(run_id, path.name)})
+    if youtube:
+        row.append({"text": "▶️ ابعث ليوتيوب", "callback_data": youtube_button_data(run_id, path.name)})
+    return json.dumps({"inline_keyboard": [row]})
 
 
-def send_shorts(paths, log, *, name, date_str, upload_log=None, mode_note="", tiktok_buttons=False):
+def tiktok_button(path):
+    """زر «📲 ابعثو لتيك توك» برك (مقاطع الليل)."""
+    return clip_buttons(path, tiktok=True)
+
+
+def keyboard_with(own_button):
+    """الأزرار تحت الفيديو بعد ما يكمل زر: نبدّلو الزر اللي تضغط برك ونخليو الباقي كيما هوما.
+
+    البوت يبعث TG_KEEP_BUTTONS = الأزرار كيما كانو كي ضغطت، والزر المضغوط {"self": true}.
+    بلا بيها (مقاطع الليل، البوت 2): زر واحد برك كيما قبل.
+    """
+    try:
+        rows = json.loads(os.environ.get("TG_KEEP_BUTTONS", "").strip() or "null")
+    except ValueError:
+        rows = None
+    result, found = [], False
+    if isinstance(rows, list):
+        for row in rows[:4]:
+            if not isinstance(row, list):
+                continue
+            new_row = []
+            for button in row[:4]:
+                if isinstance(button, dict) and button.get("self") is True:
+                    new_row.append(own_button)
+                    found = True
+                elif (isinstance(button, dict) and isinstance(button.get("text"), str)
+                      and isinstance(button.get("callback_data"), str)
+                      and len(button["callback_data"].encode()) <= 64):
+                    new_row.append({"text": button["text"][:64], "callback_data": button["callback_data"]})
+            if new_row:
+                result.append(new_row)
+    return result if found else [[own_button]]
+
+
+def send_shorts(paths, log, *, name, date_str, upload_log=None, mode_note="", tiktok_buttons=False,
+                youtube_buttons=False):
     token, chat_id = settings()
     artifact_url = run_url()
     paths = list(paths)
@@ -107,8 +155,12 @@ def send_shorts(paths, log, *, name, date_str, upload_log=None, mode_note="", ti
     if mode_note == "clips":
         intro += ("\n🎬 مقاطع مركّبة (عنوان + ترجمة). الوصف تاع كل مقطع مكتوب تحتو."
                   "\n⏰ انشرهم بفارق 3 ساعات على الأقل، ماشي كامل في خطرة.")
-        if tiktok_buttons:
+        if tiktok_buttons and youtube_buttons:
+            intro += "\n📲▶️ تحت المقطع زوج أزرار: كل زر يبعثو للبلاصة تاعو (تيك توك ولا يوتيوب 2)."
+        elif tiktok_buttons:
             intro += "\n📲 تحت كل مقطع زر يبعثو لصندوق تيك توك. ابعث واحد، انشرو، ومن بعد اللي بعدو."
+        elif youtube_buttons:
+            intro += "\n▶️ تحت المقطع زر يرفعو ليوتيوب 2."
         if artifact_url:
             intro += f"\n📦 الفيديوهات + ملفات الوصف (.txt) لـ tiktok_uploader في ZIP هنا: {artifact_url}"
     call(token, "sendMessage", data={"chat_id": chat_id, "text": intro})
@@ -124,7 +176,7 @@ def send_shorts(paths, log, *, name, date_str, upload_log=None, mode_note="", ti
                 "chat_id": chat_id,
                 "caption": video_caption(path, name, date_str, part),
                 "supports_streaming": "true",
-                **({"reply_markup": tiktok_button(path)} if tiktok_buttons and tiktok_button(path) else {}),
+                **({"reply_markup": markup} if (markup := clip_buttons(path, tiktok_buttons, youtube_buttons)) else {}),
             }, files={"video": stream})
         if upload_log:
             upload_log.mark_done(path, date_str)

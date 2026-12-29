@@ -3,8 +3,9 @@
 - القناة: YOUTUBE2_CHANNEL_ID (GitHub Variable). فارغ = ما نرفعوش.
 - التوكنات: نفس TOKENS_BUNDLE. القناة الثانية تتربط بـ connect_youtube.py (CHANNEL_ID=قناة 2)
   وتوكناتها تتسمّى token_<N>_<القناة>.json، يعني تتخلط مع توكنات القناة الأولى بلا مشكل.
-- الأوقات: YT2_PUBLISH_HOURS (بتوقيت الجزائر، الافتراضي 10,13,16,19,22) في النهار اللي بعد يوم السنابات.
-  إذا وقت فات (تشغيل يدوي في النهار) ناخذو الوقت اللي بعدو.
+- الأوقات: YT2_PUBLISH_HOURS (بتوقيت الجزائر، الافتراضي 10,13,16,19,22). مقاطع الليل من النهار اللي
+  بعد يوم السنابات، وفيديو من عندك من درك. قبل البرمجة نشوفو الفيديوهات المبرمجة في القناة:
+  وقت محجوز يتفات للوقت اللي بعدو (ما يكونوش زوج مقاطع في نفس الساعة).
 - الحصة: كل توكن = مشروع Google = حصة يومية. كي توكن يكمّل حصتو نروحو للي بعدو.
 - اللوغو: قبل الرفع نحرقو لوغو القناة (assets/yt2_logo.png) فوق على اليسار، في نسخة يوتيوب برك.
   تيليغرام وتيك توك يبقاو بلا لوغو. YT2_LOGO=off يحبسو، ولا مسار صورة PNG أخرى. YT2_LOGO_SIZE = العرض بالبيكسل.
@@ -103,19 +104,57 @@ def publish_hours():
     return sorted(set(hours)) or [(10, 0), (13, 0), (16, 0), (19, 0), (22, 0)]
 
 
-def schedule(date_str, count, now=None):
-    """أوقات النشر (بتوقيت الجزائر) لـ count مقاطع: النهار اللي بعد يوم السنابات، ومن بعد اللي بعدو."""
+def _minute(moment):
+    return moment.astimezone(timezone.utc).replace(second=0, microsecond=0)
+
+
+def schedule(date_str, count, now=None, taken=(), from_now=False):
+    """أوقات النشر (بتوقيت الجزائر) لـ count مقاطع، كل واحد في وقت فارغ.
+
+    - مقاطع الليل: من النهار اللي بعد يوم السنابات.
+    - فيديو من عندك (from_now): من درك، باش يتنشر في أقرب وقت فارغ.
+    - taken: أوقات فيها فيديو مبرمج من قبل في القناة: ما نحطوش فيها مقطع ثاني.
+    """
     now = now or datetime.now(ALGERIA_TZ)
-    day = datetime.strptime(date_str, "%Y-%m-%d").replace(tzinfo=ALGERIA_TZ) + timedelta(days=1)
+    if from_now:
+        day = now.astimezone(ALGERIA_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+    else:
+        day = datetime.strptime(date_str, "%Y-%m-%d").replace(tzinfo=ALGERIA_TZ) + timedelta(days=1)
+    busy = {_minute(t) for t in taken}
     slots = []
-    for extra_day in range(0, 30):
+    for extra_day in range(0, 60):
         for hour, minute in publish_hours():
             moment = day + timedelta(days=extra_day, hours=hour, minutes=minute)
-            if moment >= now + MIN_LEAD:
+            if moment >= now + MIN_LEAD and _minute(moment) not in busy:
                 slots.append(moment)
                 if len(slots) == count:
                     return slots
     return slots
+
+
+def taken_slots(youtube, channel, log=print):
+    """أوقات النشر المحجوزة: الفيديوهات المبرمجة (publishAt) في آخر 50 رفع. تكلّف 2 وحدات من الحصة."""
+    try:
+        items = youtube.playlistItems().list(
+            part="contentDetails", playlistId="UU" + channel[2:], maxResults=50).execute().get("items", [])
+        ids = [item["contentDetails"]["videoId"] for item in items
+               if (item.get("contentDetails") or {}).get("videoId")]
+        if not ids:
+            return []
+        videos = youtube.videos().list(part="status", id=",".join(ids)).execute().get("items", [])
+    except Exception as error:
+        if "playlistnotfound" not in str(error).lower():  # قناة جديدة بلا فيديوهات = عادي
+            log(f"⚠️ يوتيوب 2: ما قدرتش نشوف الأوقات المبرمجة ({str(error)[:120]}) — نبرمجو بلا بيهم.")
+        return []
+    taken = []
+    for video in videos:
+        at = (video.get("status") or {}).get("publishAt")
+        if at:
+            try:
+                taken.append(datetime.fromisoformat(at.replace("Z", "+00:00")))
+            except ValueError:
+                pass
+    return taken
 
 
 def read_caption(clip):
@@ -184,36 +223,50 @@ def upload_clips(clips, date_str, log, upload_log=None, report=None):
         return 0
     tokens = _tokens(channel)
     if not tokens:
-        log(f"⚠️ يوتيوب 2: ما كانش توكن للقناة {channel}. اربطها بـ connect_youtube.py وحدّث TOKENS_BUNDLE.")
+        log(f"⚠️ يوتيوب 2: ما كانش توكن للقناة {channel}. اربطها بـ /youtube2 في البوت.")
         return 0
 
-    slots = schedule(date_str, len(pending))
     work_dir = tempfile.mkdtemp(prefix="yt2_logo_")
     try:
-        return _upload_pending(pending, slots, tokens, channel, date_str, log, upload_log, report, work_dir)
+        return _upload_pending(pending, tokens, channel, date_str, log, upload_log, report, work_dir)
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
-def _upload_pending(pending, slots, tokens, channel, date_str, log, upload_log, report, work_dir):
-    from webapp.youtube_service import get_user_id, get_youtube_service, update_token_status
+def _connect(tokens, index, channel, log):
+    """أول توكن يخدم من index. يرجّع (youtube، index) ولا (None، len)."""
+    from webapp.youtube_service import get_youtube_service
+
+    while index < len(tokens):
+        youtube, error = get_youtube_service(channel_id=channel, token_path_override=tokens[index])
+        if not error:
+            return youtube, index
+        log(f"⚠️ يوتيوب 2: {tokens[index].name}: {error[:160]}")
+        index += 1
+    return None, index
+
+
+def _upload_pending(pending, tokens, channel, date_str, log, upload_log, report, work_dir):
+    from webapp.youtube_service import get_user_id, update_token_status
 
     user_id = get_user_id()
-    uploaded, index = 0, 0
-    youtube = None
+    youtube, index = _connect(tokens, 0, channel, log)
+    if youtube is None:
+        log("⚠️ يوتيوب 2: حتى توكن ما خدم. عاود اربط القناة بـ /youtube2 في البوت.")
+        return 0
+    # فيديو من عندك: أقرب وقت فارغ من درك. مقاطع الليل: من غدوة تاع يوم السنابات.
+    from_now = os.environ.get("SNAP_UPLOAD_DESTINATION", "").strip() == "manual"
+    slots = schedule(date_str, len(pending), taken=taken_slots(youtube, channel, log), from_now=from_now)
+    uploaded = 0
     for clip, publish_at in zip(pending, slots):
         body = build_body(clip, publish_at)
         path = add_logo(clip.video, work_dir, log)
         while True:
             if youtube is None:
-                if index >= len(tokens):
+                youtube, index = _connect(tokens, index, channel, log)
+                if youtube is None:
                     log("⚠️ يوتيوب 2: كل التوكنات كمّلو الحصة ولا خسرو. نكمّلو غدوة.")
                     return uploaded
-                youtube, error = get_youtube_service(channel_id=channel, token_path_override=tokens[index])
-                if error:
-                    log(f"⚠️ يوتيوب 2: {tokens[index].name}: {error[:160]}")
-                    youtube, index = None, index + 1
-                    continue
             try:
                 video_id = _upload_one(youtube, path, body)
             except Exception as error:  # الحصة ولا توكن ميت → التوكن اللي بعدو
