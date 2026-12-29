@@ -27,29 +27,58 @@ def settings():
     return token, chat_id
 
 
+# الاتصال بتيليغرام ساعات ينقطع لحظة من سيرفرات GitHub: نعاودو بعد شوية بلاصة ما يطيح التشغيل
+NETWORK_WAITS = (5, 15, 30, 60)
+
+
+def _rewind(files):
+    """نرجعو الملفات للبداية قبل ما نعاودو نبعثوهم."""
+    for handle in (files or {}).values():
+        try:
+            handle.seek(0)
+        except (AttributeError, OSError):
+            pass
+
+
 def call(token, method, *, data=None, files=None):
-    """ينادي Telegram API ويعاود المحاولة كي يطلب تيليغرام الانتظار (429)."""
+    """ينادي Telegram API. يعاود كي ينقطع الاتصال (حتى 4 مرات) ولا كي يطلب تيليغرام الانتظار (429)."""
     url = API.format(token=token, method=method)
-    for _ in range(5):
+    network_tries = waits_429 = 0
+    while True:
         try:
             response = requests.post(url, data=data, files=files, timeout=(15, 600))
-        except requests.RequestException:
-            raise TelegramError(f"{method}: تعذّر الاتصال بتيليغرام.") from None
+        except requests.RequestException as error:
+            if network_tries >= len(NETWORK_WAITS):
+                raise TelegramError(
+                    f"{method}: تعذّر الاتصال بتيليغرام ({type(error).__name__}) حتى بعد "
+                    f"{len(NETWORK_WAITS)} محاولات.") from None
+            wait = NETWORK_WAITS[network_tries]
+            network_tries += 1
+            print(f"⚠️ {method}: الاتصال بتيليغرام انقطع ({type(error).__name__}). نعاودو بعد {wait} ثانية "
+                  f"({network_tries}/{len(NETWORK_WAITS)}).", flush=True)
+            time.sleep(wait)
+            _rewind(files)
+            continue
         try:
             body = response.json()
         except ValueError:
+            if response.status_code >= 500 and network_tries < len(NETWORK_WAITS):
+                time.sleep(NETWORK_WAITS[network_tries])  # تيليغرام راهو طايح لحظة
+                network_tries += 1
+                _rewind(files)
+                continue
             raise TelegramError(f"{method}: رد غير صالح (HTTP {response.status_code}).") from None
         if body.get("ok"):
             return body["result"]
         retry = body.get("parameters", {}).get("retry_after")
-        if response.status_code == 429 and retry:
+        if response.status_code == 429 and retry and waits_429 < 5:
+            waits_429 += 1
             time.sleep(int(retry) + 1)
-            # نرجعو الملف للبداية قبل ما نعاودو
-            for handle in (files or {}).values():
-                handle.seek(0)
+            _rewind(files)
             continue
+        if response.status_code == 429:
+            raise TelegramError(f"{method}: تيليغرام رفض بزاف المرات (429).")
         raise TelegramError(f"{method}: {body.get('description', 'خطأ غير معروف')}")
-    raise TelegramError(f"{method}: تيليغرام رفض بزاف المرات (429).")
 
 
 def caption(name, date_str, part):
