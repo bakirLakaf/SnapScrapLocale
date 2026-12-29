@@ -139,8 +139,9 @@ def build_single_clip(raw_dir, out_dir, date_str, log=print, note="", is_sent=No
     clip = describe(snap, segments, loudness_curve(snap), state, log, note)
     state.save()
     by_idx = {snap.idx: snap}
-    if is_sent and is_sent(moment_keys(clip, by_idx)):
-        log("⏭️ هاذ الفيديو تعدّل وتبعث من قبل. (🔁 عاود ابعث باش تعاودو)")
-        return EngineResult(mode=clip.source, snaps=1, skipped=1)
+    keys = moment_keys(clip, by_idx)
+    if is_sent and is_sent(keys):
+        log("⏭️ هاذ الفيديو تعدّل وتبعث من قبل.")
+        return EngineResult(mode=clip.source, snaps=1, skipped=1, skipped_keys=keys)
     return render_clips([clip], by_idx, {snap.idx: segments}, state, Path(out_dir), log,
                         mode=clip.source, started=started)

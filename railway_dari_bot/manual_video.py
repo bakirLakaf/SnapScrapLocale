@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from html import unescape as html_unescape
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
@@ -271,6 +272,49 @@ def fetch_video(raw_dir):
     return to_mp4(dest, raw_dir), ""
 
 
+# ── فيديو تبعث من قبل ──────────────────────────────────────────────────────
+ARTIFACT_DAYS = 7  # الـ ZIP تاع كل تشغيل يقعد 7 أيام (manual_clip.yml)
+
+
+def already_sent(clip_log, keys):
+    """نفس الفيديو تعدّل من قبل: نرجّعولك أزرار المقطع القديم (إذا مازال)، وإلا نقولولك كيفاش تعاودو."""
+    entry = next((clip_log.entries[k] for k in keys if k in clip_log.entries), {}) if keys else {}
+    ref = str(entry.get("ref") or "")
+    match = re.fullmatch(r"(\d+):(clip_\d{2}\.mp4)", ref)
+    fresh = False
+    try:
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(entry.get("at", ""))
+        fresh = age < timedelta(days=ARTIFACT_DAYS - 0.5)
+    except (TypeError, ValueError):
+        pass
+    again = "باش تعاودو من الأول: ابعثو مرة أخرى واكتب «عاود» في الوصف."
+    buttons = None
+    if match and fresh:
+        run_id, clip = match.groups()
+        row = []
+        if ad.TIKTOK_UPLOAD:
+            row.append({"text": "📲 ابعث لتيك توك", "callback_data": telegram_send.button_data(run_id, clip)})
+        if ad.YOUTUBE2_CHANNEL_ID:
+            row.append({"text": "▶️ ابعث ليوتيوب", "callback_data": telegram_send.youtube_button_data(run_id, clip)})
+        buttons = json.dumps({"inline_keyboard": [row]}) if row else None
+    if buttons:
+        text = "⏭️ هاذ الفيديو تعدّل من قبل. هاهي الأزرار تاع المقطع اللي تعدّل:\n" + again
+    else:
+        text = "⏭️ هاذ الفيديو تعدّل وتبعث من قبل (المقطع فوق في الشات).\n" + again
+    log(text.splitlines()[0])
+    try:
+        token, chat_id = telegram_send.settings()
+        data = {"chat_id": chat_id, "text": text}
+        message_id = os.environ.get("TG_MESSAGE_ID", "").strip()
+        if message_id.isdigit():
+            data.update(reply_to_message_id=message_id, allow_sending_without_reply="true")
+        if buttons:
+            data["reply_markup"] = buttons
+        telegram_send.call(token, "sendMessage", data=data)
+    except telegram_send.TelegramError as error:
+        log(f"⚠️ ما قدرتش نبعث الأزرار: {error}")
+
+
 # ── التسلسل ───────────────────────────────────────────────────────────────
 def main():
     ad.REPORT.date_str = ad.snap_date_str()
@@ -301,6 +345,7 @@ def main():
                                is_sent=None if ad.FORCE_RESEND else is_sent)
     if not result.clips:
         if result.skipped:
+            already_sent(clip_log, result.skipped_keys)
             return
         raise SystemExit("المونتاج ما خرّجش مقطع من الفيديو.")
     for clip in result.clips:
@@ -309,9 +354,11 @@ def main():
                               date_str=date_str, upload_log=None if ad.FORCE_RESEND else clip_log,
                               mode_note="clips", tiktok_buttons=ad.TIKTOK_UPLOAD,
                               youtube_buttons=bool(ad.YOUTUBE2_CHANNEL_ID))
-    if ad.FORCE_RESEND:
-        for clip in result.clips:
-            clip_log.mark_done(clip.video, date_str)
+    # نحفظو وين راهو المقطع (التشغيل + الاسم): إذا عاودت بعثت نفس الفيديو، نرجّعولك أزرارو
+    run_id = os.environ.get("GITHUB_RUN_ID", "").strip()
+    for clip in result.clips:
+        if ad.FORCE_RESEND or clip_log.keys_done(clip.keys):
+            clip_log.mark_done(clip.video, date_str, ref=f"{run_id}:{clip.video.name}" if run_id else "")
     if not ad.YOUTUBE2_CHANNEL_ID:
         log("ℹ️ زر يوتيوب ما يبانش حتى تربط القناة 2 (/youtube2 في البوت).")
 
