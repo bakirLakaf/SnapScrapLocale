@@ -9,6 +9,8 @@ import requests
 
 API = "https://open.tiktokapis.com"
 CHUNK = 10 * 1024 * 1024
+# تيك توك يقبل قطعة وحدة حتى 64 MB: المقاطع تاعنا (تحت 50 MB) يتبعثو كاملين في خطرة
+SINGLE_MAX = 64 * 1024 * 1024
 
 
 class TikTokError(RuntimeError):
@@ -45,7 +47,11 @@ def payload(response, label):
         raise TikTokLimitError(
             f"{label}: صندوق تيك توك عامر بمقاطع ما تنشرتش. انشرها ولا امسحها من التطبيق.")
     if not response.ok or code not in (None, "ok"):
-        raise TikTokError(f"{label}: HTTP {response.status_code}, {code or 'unknown'}.")
+        message = (error.get("message") or "").strip() if isinstance(error, dict) else ""
+        log_id = (error.get("log_id") or "").strip() if isinstance(error, dict) else ""
+        detail = f" — {message[:200]}" if message else ""
+        detail += f" (log_id {log_id})" if log_id else ""
+        raise TikTokError(f"{label}: HTTP {response.status_code}, {code or 'unknown'}{detail}.")
     return body
 
 
@@ -127,16 +133,30 @@ def post(path, token, body):
                            json=body), "TikTok API")["data"]
 
 
+def chunks(size):
+    """(chunk_size، عدد القطع) حسب قواعد تيك توك.
+
+    حتى 64 MB: قطعة وحدة بالحجم كامل (أضمن). أكبر: قطع 10 MB والأخيرة تاخذ الباقي.
+    """
+    if size <= SINGLE_MAX:
+        return size, 1
+    return CHUNK, size // CHUNK
+
+
 def upload_short(path, token):
     size = path.stat().st_size
     if size == 0:
         raise TikTokError(f"{path.name}: ملف فارغ.")
-    chunk_size = min(size, CHUNK)
-    count = size // chunk_size
-    data = post("/v2/post/publish/inbox/video/init/", token, {"source_info": {
-        "source": "FILE_UPLOAD", "video_size": size,
-        "chunk_size": chunk_size, "total_chunk_count": count,
-    }})
+    chunk_size, count = chunks(size)
+    try:
+        data = post("/v2/post/publish/inbox/video/init/", token, {"source_info": {
+            "source": "FILE_UPLOAD", "video_size": size,
+            "chunk_size": chunk_size, "total_chunk_count": count,
+        }})
+    except TikTokLimitError:
+        raise
+    except TikTokError as error:
+        raise TikTokError(f"{error} [الحجم {size / 1e6:.1f} MB، {count} قطعة]") from None
     with path.open("rb") as stream:
         for index in range(count):
             start = index * chunk_size

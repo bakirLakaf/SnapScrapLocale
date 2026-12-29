@@ -141,11 +141,52 @@ def tiktok_button(path):
     return clip_buttons(path, tiktok=True)
 
 
-def keyboard_with(own_button):
+def _kind(button):
+    """واش من زر هذا: tiktok ولا youtube (من callback_data، وإلا من الكتابة)."""
+    data = str(button.get("callback_data", ""))
+    if data.startswith(("tt:", "t2:")):
+        return "tiktok"
+    if data.startswith("y2:"):
+        return "youtube"
+    text = str(button.get("text", ""))
+    if "تيك توك" in text:
+        return "tiktok"
+    if "يوتيوب" in text:
+        return "youtube"
+    return None
+
+
+def other_buttons(path, run_id, clip, own):
+    """الزر الصحيح للبلاصة الأخرى (غير own) حسب السجل: ✅ إذا تبعث، وإلا الزر يخدم."""
+    from upload_log import UploadLog
+
+    def state(log_name, done_text, button):
+        def make():
+            try:
+                done = UploadLog(log_name, lambda p: []).is_done(path)
+            except Exception:
+                done = False
+            return {"text": done_text, "callback_data": "noop"} if done else button
+        return make
+
+    states = {
+        "tiktok": state("tiktok_buttons", "✅ وصل لتيك توك",
+                        {"text": "📲 ابعث لتيك توك", "callback_data": button_data(run_id, clip)}),
+        "youtube": state("youtube2_buttons", "✅ ترفع ليوتيوب 2",
+                         {"text": "▶️ ابعث ليوتيوب", "callback_data": youtube_button_data(run_id, clip)}),
+    }
+    return {kind: make for kind, make in states.items() if kind != own}
+
+
+def keyboard_with(own_button, others=None):
     """الأزرار تحت الفيديو بعد ما يكمل زر: نبدّلو الزر اللي تضغط برك ونخليو الباقي كيما هوما.
 
     البوت يبعث TG_KEEP_BUTTONS = الأزرار كيما كانو كي ضغطت، والزر المضغوط {"self": true}.
     بلا بيها (مقاطع الليل، البوت 2): زر واحد برك كيما قبل.
+
+    others = {"tiktok": دالة، "youtube": دالة}: ترجّع الزر الصحيح للبلاصة الأخرى (من السجل).
+    الحالة اللي كانت كي ضغطت قديمة (مثلًا ⏳ والآخر كمّل ولا طاح من بعد)، لهذا ما نعاودوش نكتبوها:
+    ✅ يبقى ✅، والباقي يولّي ✅ إذا السجل يقول تبعث، وإلا الزر يرجع يخدم.
     """
     try:
         rows = json.loads(os.environ.get("TG_KEEP_BUTTONS", "").strip() or "null")
@@ -161,6 +202,9 @@ def keyboard_with(own_button):
                 if isinstance(button, dict) and button.get("self") is True:
                     new_row.append(own_button)
                     found = True
+                elif (isinstance(button, dict) and others and _kind(button) in others
+                      and not str(button.get("text", "")).startswith("✅")):
+                    new_row.append(others[_kind(button)]())
                 elif (isinstance(button, dict) and isinstance(button.get("text"), str)
                       and isinstance(button.get("callback_data"), str)
                       and len(button["callback_data"].encode()) <= 64):
