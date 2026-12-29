@@ -89,6 +89,8 @@ def main():
     parser.add_argument("--save-github", action="store_true",
                         help="Save authorized TikTok credentials to SnapScrapLocale Actions secrets.")
     parser.add_argument("--video", type=Path, help="Optional MP4 you want to send to the test inbox.")
+    parser.add_argument("--secret-name", default="TIKTOK_REFRESH_TOKEN",
+                        help="Secret for the refresh token (second TikTok account for bot 2: TIKTOK2_REFRESH_TOKEN).")
     args = parser.parse_args()
     if args.video and (not args.video.is_file() or args.video.suffix.lower() != ".mp4"):
         parser.error("--video must point to an existing MP4")
@@ -117,7 +119,7 @@ def main():
             save_github_secrets({
                 "TIKTOK_CLIENT_KEY": client_key,
                 "TIKTOK_CLIENT_SECRET": client_secret,
-                "TIKTOK_REFRESH_TOKEN": refresh,
+                args.secret_name: refresh,
             })
         if args.video:
             upload_short(args.video, token)

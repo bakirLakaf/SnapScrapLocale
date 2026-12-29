@@ -50,9 +50,11 @@ def payload(response, label):
 def save_refresh_token(token):
     env = dict(os.environ)
     env["GH_TOKEN"] = env["TIKTOK_SECRET_WRITER"]
+    # البوت 2 (حساب تيك توك ثاني) يحفظ في TIKTOK2_REFRESH_TOKEN
+    secret_name = os.environ.get("TIKTOK_TOKEN_SECRET", "").strip() or "TIKTOK_REFRESH_TOKEN"
     try:
         result = subprocess.run(
-            ["gh", "secret", "set", "TIKTOK_REFRESH_TOKEN", "--repo", env["GITHUB_REPOSITORY"]],
+            ["gh", "secret", "set", secret_name, "--repo", env["GITHUB_REPOSITORY"]],
             input=token, text=True, capture_output=True, env=env, timeout=60,
         )
     except (OSError, subprocess.TimeoutExpired):

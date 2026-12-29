@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from telegram_send import TelegramError, call, settings  # noqa: E402
+from telegram_send import TelegramError, button_data, call, settings  # noqa: E402
 from tiktok_upload import (  # noqa: E402
     TikTokError, TikTokLimitError, TikTokPendingError, access_token, upload_short,
 )
@@ -107,7 +107,7 @@ def _restore_button(message_id, run_id, clip):
         call(token, "editMessageReplyMarkup", data={
             "chat_id": chat_id, "message_id": message_id,
             "reply_markup": json.dumps({"inline_keyboard": [[
-                {"text": "📲 ابعثو لتيك توك (عاود)", "callback_data": f"tt:{run_id}:{clip}"},
+                {"text": "📲 ابعثو لتيك توك (عاود)", "callback_data": button_data(run_id, clip)},
             ]]}),
         })
     except TelegramError:
