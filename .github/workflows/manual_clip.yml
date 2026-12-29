@@ -95,13 +95,9 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           FFMPEG_THREADS: '4'
           TIKTOK_UPLOAD: ${{ vars.TIKTOK_ENABLED }}   # زر «📲 ابعثو لتيك توك»
+          # يوتيوب 2 بالزر برك (yt2_send.yml): هنا نحتاجو برك نعرفو واش القناة مربوطة باش يبان الزر
           YOUTUBE2_CHANNEL_ID: ${{ vars.YOUTUBE2_CHANNEL_ID }}
-          YT2_PUBLISH_HOURS: ${{ vars.YT2_PUBLISH_HOURS }}
-          YT2_LOGO: ${{ vars.YT2_LOGO }}
-          YT2_LOGO_SIZE: ${{ vars.YT2_LOGO_SIZE }}
           SUB_LEAD: ${{ vars.SUB_LEAD }}
-          TOKENS_BUNDLE: ${{ vars.YOUTUBE2_CHANNEL_ID != '' && secrets.TOKENS_BUNDLE || '' }}
-          YT2_TOKENS: ${{ vars.YOUTUBE2_CHANNEL_ID != '' && secrets.YT2_TOKENS || '' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           WHISPER_MODEL: ${{ vars.WHISPER_MODEL }}
