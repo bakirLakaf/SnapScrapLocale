@@ -6,8 +6,13 @@
 - الأوقات: YT2_PUBLISH_HOURS (بتوقيت الجزائر، الافتراضي 10,13,16,19,22) في النهار اللي بعد يوم السنابات.
   إذا وقت فات (تشغيل يدوي في النهار) ناخذو الوقت اللي بعدو.
 - الحصة: كل توكن = مشروع Google = حصة يومية. كي توكن يكمّل حصتو نروحو للي بعدو.
+- اللوغو: قبل الرفع نحرقو لوغو القناة (assets/yt2_logo.png) فوق على اليسار، في نسخة يوتيوب برك.
+  تيليغرام وتيك توك يبقاو بلا لوغو. YT2_LOGO=off يحبسو، ولا مسار صورة PNG أخرى. YT2_LOGO_SIZE = العرض بالبيكسل.
 """
 import os
+import shutil
+import subprocess
+import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -17,8 +22,65 @@ CATEGORY = os.environ.get("YT2_CATEGORY_ID", "24")  # 24 = Entertainment
 MIN_LEAD = timedelta(minutes=20)  # يوتيوب يحب publishAt في المستقبل (الرفع ياخذ شوية وقت)
 
 
+LOGO_DEFAULT = Path(__file__).resolve().parent / "assets" / "yt2_logo.png"
+LOGO_SIZE = 104  # بيكسل في فيديو عرضو 1080
+
+
 class YouTube2Error(RuntimeError):
     pass
+
+
+def logo_path():
+    value = os.environ.get("YT2_LOGO", "").strip()
+    if value.lower() in ("0", "off", "no", "false"):
+        return None
+    path = Path(value) if value else LOGO_DEFAULT
+    return path if path.is_file() else None
+
+
+def _logo_size(width):
+    try:
+        size = int(os.environ.get("YT2_LOGO_SIZE", "") or LOGO_SIZE * width / 1080)
+    except ValueError:
+        size = LOGO_SIZE
+    return max(40, min(size, width // 3)) // 2 * 2
+
+
+def add_logo(video, work_dir, log=print):
+    """يحرق اللوغو فوق على اليسار (تحت الشريط تاع يوتيوب، فوق العنوان). يرجّع مسار النسخة الجديدة.
+
+    إذا ما خدمش (FFmpeg طاح، ولا ما كانش لوغو) يرجّع الفيديو الأصلي: الرفع يكمّل بلا لوغو.
+    """
+    video = Path(video)
+    logo = logo_path()
+    if not logo:
+        return video
+    from content_engine import config
+    from content_engine.snaps import ffmpeg_bin
+
+    size = _logo_size(config.WIDTH)
+    x, y = round(config.WIDTH * 0.037), round(config.HEIGHT * 0.073)  # 40, 140 في 1080×1920
+    out = Path(work_dir) / video.name
+    cmd = [
+        ffmpeg_bin(), "-y", "-v", "error", "-i", str(video), "-i", str(logo),
+        "-filter_complex",
+        f"[1:v]scale={size}:{size}:flags=lanczos,format=rgba[lg];"
+        f"[0:v][lg]overlay={x}:{y}:format=auto,format=yuv420p[v]",
+        "-map", "[v]", "-map", "0:a?",
+        "-c:v", "libx264", "-preset", config.VIDEO_PRESET, "-crf", str(config.VIDEO_CRF),
+        "-threads", str(config.FFMPEG_THREADS),
+        "-c:a", "copy", "-movflags", "+faststart", str(out),
+    ]
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                timeout=900)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        log(f"⚠️ يوتيوب 2: اللوغو ما تزادش في {video.name} ({error}) — نرفعوه بلا لوغو.")
+        return video
+    if result.returncode != 0 or not out.is_file():
+        log(f"⚠️ يوتيوب 2: اللوغو ما تزادش في {video.name}: {result.stderr.strip()[-200:]} — نرفعوه بلا لوغو.")
+        return video
+    return out
 
 
 def channel_id():
@@ -115,7 +177,6 @@ def upload_clips(clips, date_str, log, upload_log=None, report=None):
     channel = channel_id()
     if not channel:
         return 0
-    from webapp.youtube_service import get_user_id, get_youtube_service, update_token_status
 
     pending = [c for c in clips if not (upload_log and upload_log.keys_done(c.keys))]
     if not pending:
@@ -127,11 +188,22 @@ def upload_clips(clips, date_str, log, upload_log=None, report=None):
         return 0
 
     slots = schedule(date_str, len(pending))
+    work_dir = tempfile.mkdtemp(prefix="yt2_logo_")
+    try:
+        return _upload_pending(pending, slots, tokens, channel, date_str, log, upload_log, report, work_dir)
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def _upload_pending(pending, slots, tokens, channel, date_str, log, upload_log, report, work_dir):
+    from webapp.youtube_service import get_user_id, get_youtube_service, update_token_status
+
     user_id = get_user_id()
     uploaded, index = 0, 0
     youtube = None
     for clip, publish_at in zip(pending, slots):
         body = build_body(clip, publish_at)
+        path = add_logo(clip.video, work_dir, log)
         while True:
             if youtube is None:
                 if index >= len(tokens):
@@ -143,7 +215,7 @@ def upload_clips(clips, date_str, log, upload_log=None, report=None):
                     youtube, index = None, index + 1
                     continue
             try:
-                video_id = _upload_one(youtube, clip.video, body)
+                video_id = _upload_one(youtube, path, body)
             except Exception as error:  # الحصة ولا توكن ميت → التوكن اللي بعدو
                 text = str(error).lower()
                 if "quotaexceeded" in text or "uploadlimitexceeded" in text:
@@ -166,4 +238,6 @@ def upload_clips(clips, date_str, log, upload_log=None, report=None):
                 report.add(f"✅ يوتيوب 2 ({when}): {body['snippet']['title']}")
                 report.add(f"🔗 https://youtu.be/{video_id}")
             break
+        if path != Path(clip.video):
+            path.unlink(missing_ok=True)  # نسخة اللوغو ما نحتاجوهاش من بعد
     return uploaded

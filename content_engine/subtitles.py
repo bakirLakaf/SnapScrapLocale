@@ -107,13 +107,17 @@ def build_ass(duration, title, badge, credit, words):
         add(0, 0, duration, "Credit", escape(credit))
 
     chunks = chunk_words(words)
+    # الكتابة تبان قبل الكلام بشوية (SUB_LEAD): العين تقرا قبل ما الودن تسمع، كيما ترجمة تيك توك
+    starts = []
+    for chunk in chunks:
+        start = max(0.0, chunk[0][0] - config.SUB_LEAD)
+        starts.append(max(start, starts[-1]) if starts else start)
     for i, chunk in enumerate(chunks):
-        start = chunk[0][0]
         end = chunk[-1][1] + 0.35
         if i + 1 < len(chunks):
-            end = min(end, chunks[i + 1][0][0])
+            end = min(end, starts[i + 1])
         text = " ".join(escape(w[2]) for w in chunk)
-        add(1, start, min(end, duration), "Sub", POP + text)
+        add(1, starts[i], min(end, duration), "Sub", POP + text)
 
     header = (
         "[Script Info]\nScriptType: v4.00+\n"

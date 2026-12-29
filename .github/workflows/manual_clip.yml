@@ -97,6 +97,9 @@ jobs:
           TIKTOK_UPLOAD: ${{ vars.TIKTOK_ENABLED }}   # زر «📲 ابعثو لتيك توك»
           YOUTUBE2_CHANNEL_ID: ${{ vars.YOUTUBE2_CHANNEL_ID }}
           YT2_PUBLISH_HOURS: ${{ vars.YT2_PUBLISH_HOURS }}
+          YT2_LOGO: ${{ vars.YT2_LOGO }}
+          YT2_LOGO_SIZE: ${{ vars.YT2_LOGO_SIZE }}
+          SUB_LEAD: ${{ vars.SUB_LEAD }}
           TOKENS_BUNDLE: ${{ vars.YOUTUBE2_CHANNEL_ID != '' && secrets.TOKENS_BUNDLE || '' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}

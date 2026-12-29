@@ -6,17 +6,20 @@
 - الكلام اللي قبل المقطع واللي بعدو (من السنابات اللي جنبو)
 - تفريغ Whisper (فيه أخطاء، يساعد في التوقيت برك)
 
-التوقيت: Gemini يعطي وقت تقريبي لكل سطر، ونربطوه بكلمات Whisper اللي في نفس الوقت (دقيقة).
-إذا Whisper ما سمع والو في ذاك الوقت، نستعملو وقت Gemini.
+التوقيت: وقت Gemini تقريبي برك (ساعات يتأخر ثانية ولا زوج). لهذا الوقت يجي من Whisper:
+نربطو كل كلمة تاع Gemini بالكلمة اللي تشبهلها في Whisper (بالكتابة، بالترتيب)، وتاخذ وقتها بالضبط.
+الكلمات اللي ما لقيناش شبيهتها تاخذ الوقت اللي بين الكلمات المربوطة اللي قبلها واللي بعدها.
+وقت Gemini نستعملوه برك وين Whisper ما سمع والو.
 """
 import hashlib
 import re
+from difflib import SequenceMatcher
 
 from . import config
 from .gemini import GeminiError, generate, media_part, text_part
 from .render import extract_audio
 
-VERSION = "v3"  # كي يتبدّل، الترجمات المحفوظة القديمة ما تتعاودش تستعمل
+VERSION = "v4"  # كي يتبدّل، الترجمات المحفوظة القديمة ما تتعاودش تستعمل
 
 SCHEMA = {
     "type": "OBJECT",
@@ -102,48 +105,171 @@ def retime(line, text):
     return {"start": words[0][0], "end": words[-1][1], "text": " ".join(w[2] for w in words), "words": words}
 
 
-def align(gemini_lines, whisper_lines, duration):
-    """يربط أسطر Gemini بتوقيت كلمات Whisper.
+# ── ربط كلمات Gemini بوقت كلمات Whisper ─────────────────────────────────
+_DIACRITICS = re.compile("[\u064B-\u0652\u0670\u0640]")  # التشكيل والمدّة
+_LETTERS = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ى": "ي", "ئ": "ي", "ؤ": "و",
+                          "ة": "ه", "گ": "ك", "ڤ": "ف", "چ": "ج", "پ": "ب"})
+MATCH_MIN = 0.6    # أقل تشابه باش نقولو هاذي نفس الكلمة
+MAX_DRIFT = 10.0   # أكبر فرق (ثواني) نقبلوه بين وقت Gemini ووقت Whisper لنفس الكلمة
+MIN_WORD = 0.12    # أقل مدة لكلمة كي نقسمو الوقت
 
-    لكل سطر: كلمات Whisper اللي وسطها داخل وقت السطر (± 0.4ث) وما تستعملوش قبل:
-    - نفس العدد → كل كلمة تاخذ وقت الكلمة تاع Whisper.
-    - عدد مختلف → نقسمو المدة من أول كلمة لآخر كلمة.
-    - ما كانش → وقت Gemini.
+
+def _norm(word):
+    word = _DIACRITICS.sub("", word or "").translate(_LETTERS).lower()
+    return re.sub(r"\W", "", word)
+
+
+def _similar(a, b):
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    for x, y in ((a, b), (b, a)):
+        if x.startswith("ال") and x[2:] == y:  # الجمل = جمل
+            return 0.9
+        if x.startswith("و") and x[1:] == y:   # والله = الله
+            return 0.85
+    return SequenceMatcher(None, a, b).ratio()
+
+
+def _anchors(tokens, approx, words, max_drift):
+    """أحسن ربط بالترتيب بين كلمات Gemini (tokens) وكلمات Whisper (words) — {رقم كلمة Gemini: رقم كلمة Whisper}.
+
+    برمجة ديناميكية (كيما diff): التشابه في الكتابة هو اللي يقرر، ووقت Gemini يعاون برك
+    باش كلمة متكررة (كيما «والله») ما تتربطش بوحدة بعيدة بزاف.
     """
-    whisper_words = sorted(w for line in whisper_lines for w in line["words"])
-    used = set()
+    n, m = len(tokens), len(words)
+    g = [_norm(t) for t in tokens]
+    w = [_norm(x[2]) for x in words]
+    mids = [(x[0] + x[1]) / 2 for x in words]
+    score = [[0.0] * (m + 1) for _ in range(n + 1)]
+    move = [[0] * (m + 1) for _ in range(n + 1)]  # 0 = ربط، 1 = نفوتو كلمة Gemini، 2 = نفوتو كلمة Whisper
+    for i in range(1, n + 1):
+        row, up = score[i], score[i - 1]
+        for j in range(1, m + 1):
+            best, how = up[j], 1
+            if row[j - 1] > best:
+                best, how = row[j - 1], 2
+            drift = abs(approx[i - 1] - mids[j - 1])
+            if drift <= max_drift:
+                sim = _similar(g[i - 1], w[j - 1])
+                if sim >= MATCH_MIN and up[j - 1] + sim - 0.02 * drift > best:
+                    best, how = up[j - 1] + sim - 0.02 * drift, 0
+            row[j], move[i][j] = best, how
+    pairs, i, j = {}, n, m
+    while i > 0 and j > 0:
+        how = move[i][j]
+        if how == 0:
+            pairs[i - 1] = j - 1
+            i, j = i - 1, j - 1
+        elif how == 1:
+            i -= 1
+        else:
+            j -= 1
+    return pairs
+
+
+def _gemini_only(gemini_lines, duration):
+    """Whisper ما كتب والو: وقت Gemini (هو التقريب الوحيد اللي عندنا)."""
     result, last_end = [], 0.0
     for g in gemini_lines:
         tokens = g["text"].split()
-        if not tokens:
+        gs = max(last_end, g["start"])
+        ge = min(duration, max(g["end"], gs + 0.3 * len(tokens)), gs + 0.6 * len(tokens) + 0.5)
+        if not tokens or gs >= duration:
+            continue
+        words = _spread(tokens, gs, ge)
+        last_end = words[-1][1]
+        result.append({"start": words[0][0], "end": words[-1][1], "text": " ".join(x[2] for x in words),
+                       "words": words})
+    return result
+
+
+def align(gemini_lines, whisper_lines, duration):
+    """الكلام من Gemini، والوقت من كلمات Whisper (كل كلمة بوقتها الحقيقي في الصوت)."""
+    whisper_words = sorted(tuple(x) for line in whisper_lines for x in line["words"])
+    tokens, owner, approx, spans = [], [], [], []
+    for n, g in enumerate(gemini_lines):
+        parts = g["text"].split()
+        if not parts:
             continue
         gs, ge = max(0.0, g["start"]), min(duration, g["end"])
         if ge <= gs:
-            ge = min(duration, gs + 0.45 * len(tokens))
-        matched = [
-            i for i, (a, b, _w) in enumerate(whisper_words)
-            if i not in used and gs - 0.4 <= (a + b) / 2 <= ge + 0.4
-        ]
-        if matched and len(matched) == len(tokens):
-            words = [[whisper_words[i][0], whisper_words[i][1], t] for i, t in zip(matched, tokens)]
-        elif matched:
-            words = _spread(tokens, whisper_words[matched[0]][0], whisper_words[matched[-1]][1])
-        else:
-            # Whisper ما سمعش هذا الكلام: وقت Gemini، بلا ما نطوّلو بزاف
-            ge = min(ge, gs + 0.6 * len(tokens) + 0.5)
-            words = _spread(tokens, gs, ge)
-        used.update(matched)
-        # ما نخليوش سطرين يتداخلو
-        if words[0][0] < last_end:
-            shift = last_end + 0.01
-            words = _spread(tokens, shift, max(shift + 0.3 * len(tokens), words[-1][1]))
-        words = [w for w in words if w[0] < duration]
-        if not words:
+            ge = min(duration, gs + 0.45 * len(parts))
+        for a, b, token in _spread(parts, gs, max(ge, gs + 0.05)):
+            tokens.append(token)
+            owner.append(n)
+            approx.append((a + b) / 2)
+            spans.append((a, b))
+    if not tokens:
+        return []
+    if not whisper_words:
+        return _gemini_only(gemini_lines, duration)
+
+    pairs = _anchors(tokens, approx, whisper_words, MAX_DRIFT)
+    if len(pairs) < 0.3 * min(len(tokens), len(whisper_words)):
+        # وقت Gemini بعيد بزاف: نعاودو بالكتابة والترتيب برك
+        pairs = _anchors(tokens, approx, whisper_words, float("inf"))
+
+    times = [None] * len(tokens)
+    for i, j in pairs.items():
+        times[i] = [whisper_words[j][0], whisper_words[j][1]]
+    i = 0
+    while i < len(tokens):
+        if times[i] is not None:
+            i += 1
             continue
-        last_end = words[-1][1]
-        result.append({"start": words[0][0], "end": words[-1][1], "text": " ".join(w[2] for w in words),
-                       "words": words})
-    return result
+        k = i
+        while k < len(tokens) and times[k] is None:
+            k += 1
+        count = k - i
+        prev_j = pairs.get(i - 1)
+        next_j = pairs.get(k)
+        lo = whisper_words[prev_j][1] if prev_j is not None else 0.0
+        hi = whisper_words[next_j][0] if next_j is not None else duration
+        first = prev_j + 1 if prev_j is not None else 0
+        last = next_j if next_j is not None else len(whisper_words)
+        free = whisper_words[first:last]
+        if free:
+            # Whisper سمع كلام هنا بصح كتبو بطريقة أخرى: ناخذو وقتو
+            a, b = free[0][0], free[-1][1]
+        elif hi - lo <= 0.6 * count + 0.6:
+            # فراغ صغير بين زوج كلمات مربوطة: الكلمة الناقصة راهي فيه
+            a, b = lo, hi
+        elif prev_j is not None and owner[i - 1] == owner[i]:
+            # آخر الجملة (Whisper ما سمعهاش): تتقال مباشرة بعد الكلمة اللي قبلها
+            a, b = lo, min(hi, lo + 0.4 * count + 0.2)
+        elif next_j is not None and owner[k] == owner[k - 1]:
+            # أول الجملة: تتقال مباشرة قبل الكلمة اللي بعدها
+            a, b = max(lo, hi - 0.4 * count - 0.2), hi
+        else:
+            # Whisper ما سمع والو في مدة طويلة: وقت Gemini، محصور بين الكلمات المربوطة
+            a, b = max(lo, spans[i][0]), min(hi, spans[k - 1][1])
+            if b - a < MIN_WORD * count:
+                a, b = lo, hi
+            b = min(b, a + 0.6 * count + 0.3)
+        if b - a < MIN_WORD * count:
+            b = a + MIN_WORD * count
+        for (x, y, _token), t in zip(_spread(tokens[i:k], a, b), range(i, k)):
+            times[t] = [x, y]
+        i = k
+
+    result, current, current_owner, last_start = [], [], None, 0.0
+    for token, n, (a, b) in zip(tokens, owner, times):
+        a = max(a, last_start)  # الترتيب يبقى كيما هو، بلا ما ندفعو الباقي للقدّام
+        b = max(b, a + 0.05)
+        last_start = a
+        if a >= duration:
+            continue
+        if n != current_owner and current:
+            result.append(current)
+            current = []
+        current_owner = n
+        current.append([round(a, 2), round(min(b, duration), 2), token])
+    if current:
+        result.append(current)
+    return [{"start": words[0][0], "end": words[-1][1], "text": " ".join(x[2] for x in words), "words": words}
+            for words in result]
 
 
 def correct_lines(segments, lines, state, clip_key, work_dir, log=print, context="", duration=None):
@@ -154,8 +280,9 @@ def correct_lines(segments, lines, state, clip_key, work_dir, log=print, context
         duration = sum(end - start for _snap, start, end, _hook in segments)
     key = hashlib.sha1(f"{VERSION}|{clip_key}".encode("utf-8")).hexdigest()[:20]
     cached = state.get_cached("subs", key)
-    if cached is not None:
-        return cached
+    if isinstance(cached, dict) and isinstance(cached.get("gemini"), list):
+        # نحفظو كلام Gemini برك، والربط بالوقت يتعاود كل مرة (رخيص، وبلا طلب Gemini جديد)
+        return align(cached["gemini"], lines, duration) if cached["gemini"] else lines
 
     whisper = "\n".join(f"[{l['start']:.1f}-{l['end']:.1f}] {l['text']}" for l in lines) or "(Whisper ما كتب والو)"
     prompt = PROMPT.format(name=config.INFLUENCER_NAME, origin=config.ORIGIN, dialect=config.DIALECT,
@@ -182,8 +309,8 @@ def correct_lines(segments, lines, state, clip_key, work_dir, log=print, context
         log("⚠️ Gemini ما رجّع حتى سطر — نخليو ترجمة Whisper.")
         return lines
 
+    state.save_cached("subs", key, {"gemini": gemini_lines})
     result = align(gemini_lines, lines, duration)
-    state.save_cached("subs", key, result)
     w_words = sum(len(l["words"]) for l in lines)
     g_words = sum(len(l["words"]) for l in result)
     log(f"   ✍️ الترجمة: Whisper {len(lines)} أسطر ({w_words} كلمة) ← Gemini {len(result)} أسطر ({g_words} كلمة).")
