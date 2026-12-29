@@ -60,6 +60,9 @@ FORCE_RESEND = os.environ.get("FORCE_RESEND", "0").strip() == "1"
 #   TIKTOK_AUTO=1    → زيادة على هذا: أقوى 4 مقاطع يروحو للصندوق وحدهم
 TIKTOK_UPLOAD = os.environ.get("TIKTOK_UPLOAD", "0").strip() == "1"
 TIKTOK_AUTO = os.environ.get("TIKTOK_AUTO", "0").strip() == "1"
+# قناة يوتيوب الثانية: المقاطع المعدّلة (نفسهم تاع تيك توك) تترفع Shorts مبرمجين.
+# YOUTUBE2_CHANNEL_ID في GitHub Variables (فارغ = ما نرفعوش). انظر youtube_clips.py
+YOUTUBE2_CHANNEL_ID = os.environ.get("YOUTUBE2_CHANNEL_ID", "").strip()
 # أصغر حجم مقبول للفيديو المدمج (أقل من ذلك = تالف/ناقص)
 MIN_VALID_BYTES = 100 * 1024
 
@@ -428,13 +431,19 @@ def send_engine_clips(date_str):
     out_dir = STORIES_DIR / "merged" / SNAP_USERNAME / date_str
 
     clip_log = moment_log("telegram_clips")
+    yt2_log = moment_log("youtube2_clips") if YOUTUBE2_CHANNEL_ID else None
+
+    def is_sent(keys):
+        """المقطع خالص غير إذا وصل لتيليغرام ولقناة يوتيوب 2 (إذا مشعولة): باش يوتيوب 2 يعوّض ليلة فاتت."""
+        return clip_log.keys_done(keys) and (yt2_log is None or yt2_log.keys_done(keys))
+
     try:
         from content_engine import build_clips
 
         if FORCE_RESEND:
             log("🔁 وضع التجربة (force): نعاودو نختارو ونبعثو حتى اللي تبعث من قبل.")
         result = build_clips(raw_dir, out_dir, date_str, log=log,
-                             is_sent=None if FORCE_RESEND else clip_log.keys_done, force=FORCE_RESEND)
+                             is_sent=None if FORCE_RESEND else is_sent, force=FORCE_RESEND)
     except Exception as error:
         import traceback
 
@@ -462,7 +471,26 @@ def send_engine_clips(date_str):
         raise SystemExit(str(error)) from None
     if TIKTOK_UPLOAD and TIKTOK_AUTO:
         send_clips_to_tiktok(clips, date_str)
+    if yt2_log is not None:
+        upload_clips_to_youtube2(clips, date_str, yt2_log)
     return True
+
+
+def upload_clips_to_youtube2(clips, date_str, yt2_log):
+    """قناة يوتيوب الثانية. الأخطاء ما تطيّحش التشغيل: تيليغرام وصل من قبل."""
+    from youtube_clips import upload_clips
+
+    for clip in clips:
+        yt2_log.keys[clip.video.name] = clip.keys
+    try:
+        if os.environ.get("TOKENS_BUNDLE", "").strip():
+            restore_tokens_bundle()
+        sent = upload_clips(clips, date_str, log, upload_log=yt2_log, report=REPORT)
+    except Exception as error:
+        log(f"⚠️ يوتيوب 2: {type(error).__name__}: {error}")
+        return
+    if sent:
+        log(f"📺 يوتيوب 2: {sent} مقاطع مبرمجين.")
 
 
 # ── التحميل (مرة وحدة في الليلة) ───────────────────────────────────────────
