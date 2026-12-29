@@ -33,6 +33,7 @@ class EngineResult:
     mode: str = "empty"     # gemini / auto / saved / empty
     snaps: int = 0
     skipped: int = 0
+    skipped_keys: list = field(default_factory=list)  # بصمات المقاطع اللي تفاتو (تبعثو من قبل)
 
 
 def moment_keys(clip, snaps_by_idx):
