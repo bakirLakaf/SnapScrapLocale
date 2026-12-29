@@ -11,10 +11,13 @@ from .snaps import ffmpeg_bin
 W, H, FPS = config.WIDTH, config.HEIGHT, config.FPS
 
 
-def _video_chain(index, label, zoom=False):
+def _video_chain(index, label, length, zoom=False):
+    # trim: كل جزء ياخذ المدة اللي حسبنا بيها وقت الترجمة بالضبط. بلا هذا، كل سناب يزيد
+    # صورة (0.03ث) والفرق يتجمّع في المقاطع اللي فيها بزاف سنابات → الترجمة تتأخر
     chain = (
         f"[{index}:v:0]scale={W}:{H}:force_original_aspect_ratio=decrease,"
-        f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,fps={FPS}"
+        f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,fps={FPS},"
+        f"trim=end={length:.3f},setpts=PTS-STARTPTS"
     )
     if zoom:
         # الذروة اللي في البداية: زوم خفيف باش يبان بلي هو "تشويق"
@@ -36,7 +39,7 @@ def render_clip(segments, ass_path, out_path, log=print):
         cmd += ["-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", str(snap.path)]
         video_index = index
         index += 1
-        filters.append(_video_chain(video_index, f"v{k}", zoom=is_hook))
+        filters.append(_video_chain(video_index, f"v{k}", length, zoom=is_hook))
         if snap.has_audio:
             audio_index = video_index
         else:

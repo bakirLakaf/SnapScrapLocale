@@ -40,6 +40,7 @@ GEMINI_MODELS = list(dict.fromkeys([m for m in [env("GEMINI_MODEL")] + _DEFAULT_
 GEMINI_INTERVAL = env_float("GEMINI_INTERVAL", 5)   # ثواني بين طلب وطلب (الحد المجاني في الدقيقة)
 VISION_BATCH = env_int("VISION_BATCH", 30)          # كم صورة سناب في طلب واحد
 FIX_SUBS = env("FIX_SUBS", "1") == "1"              # Gemini يسمع الصوت ويصحح الترجمة
+SUB_LEAD = env_float("SUB_LEAD", 0.1)              # الترجمة تبان قبل الكلام بـ 0.1 ثانية
 
 # ── Whisper (الكلام ← نص) ─────────────────────────────────────────────────
 WHISPER_MODEL = env("WHISPER_MODEL", "medium")      # small أسرع، medium أدق للهجة
