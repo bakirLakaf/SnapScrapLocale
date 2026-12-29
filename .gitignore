@@ -31,3 +31,9 @@ stories/
 *.mp4
 *.mkv
 *.webm
+
+# Local service (secrets, state, logs)
+.env
+local_service/.env
+local_service/data/
+local_service/logs/
