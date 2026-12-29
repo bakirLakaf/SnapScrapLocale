@@ -16,6 +16,7 @@ import base64
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -478,6 +479,35 @@ def send_engine_clips(date_str):
     return True
 
 
+def restore_yt2_tokens():
+    """توكنات القناة 2 اللي تربطو من التيليفون (yt2_connect.py) ← stories/tokens.
+
+    YT2_TOKENS = base64 تاع JSON {اسم الملف: التوكن}. يتفك من بعد TOKENS_BUNDLE، يعني هو اللي يغلب.
+    """
+    raw = os.environ.get("YT2_TOKENS", "").strip()
+    if not raw:
+        return 0
+    try:
+        data = json.loads(base64.b64decode(raw).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as error:
+        log(f"⚠️ يوتيوب 2: YT2_TOKENS ما تقراش ({error}).")
+        return 0
+    TOKENS_DIR.mkdir(parents=True, exist_ok=True)
+    written = []
+    for name, content in data.items():
+        if isinstance(content, str) and re.fullmatch(r"token_\d+_UC[\w-]{10,40}\.json", name):
+            (TOKENS_DIR / name).write_text(content, encoding="utf-8")
+            written.append(name)
+    if written:
+        from webapp.youtube_service import load_token_health, save_token_health
+        health = load_token_health(USER_ID)
+        for name in written:
+            health.pop(name, None)
+        save_token_health(health, USER_ID)
+        log(f"✅ يوتيوب 2: {len(written)} توكن من YT2_TOKENS.")
+    return len(written)
+
+
 def upload_clips_to_youtube2(clips, date_str, yt2_log):
     """قناة يوتيوب الثانية. الأخطاء ما تطيّحش التشغيل: تيليغرام وصل من قبل."""
     from youtube_clips import upload_clips
@@ -487,6 +517,7 @@ def upload_clips_to_youtube2(clips, date_str, yt2_log):
     try:
         if os.environ.get("TOKENS_BUNDLE", "").strip():
             restore_tokens_bundle()
+        restore_yt2_tokens()
         sent = upload_clips(clips, date_str, log, upload_log=yt2_log, report=REPORT)
     except Exception as error:
         log(f"⚠️ يوتيوب 2: {type(error).__name__}: {error}")

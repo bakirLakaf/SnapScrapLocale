@@ -6,6 +6,7 @@
  *   /status   واش راهو يخدم درك + آخر نتيجة لكل workflow
  *   /history  آخر 10 تشغيلات (السجل)
  *   /cancel   توقف تشغيل راهو يخدم
+ *   /youtube2 تربط قناة يوتيوب 2 من التيليفون (روابط Google، ومن بعد تبعث رابط localhost)
  *   /help     قائمة الأوامر
  *
  * التشغيل الليلي: Cron Trigger في Cloudflare (Settings ← Trigger events) بـ `0 1 * * *`
@@ -47,11 +48,16 @@ const MANUAL = { file: "manual_clip.yml", label: "🎞️ فيديو من عند
 const BOT_API_LIMIT = 20 * 1024 * 1024;
 const FORCE_WORD = /(^|\s)(عاود|force)(?=\s|$)/gi;
 
+// ربط قناة يوتيوب 2 من التيليفون: /youtube2 ← روابط Google، ومن بعد تبعث رابط http://localhost…
+const YT2_CONNECT = { file: "yt2_connect.yml", label: "📺 ربط يوتيوب 2" };
+const LOCALHOST_LINK = /https?:\/\/(localhost|127\.0\.0\.1)[:/]\S*/i;
+
 const COMMANDS = [
   { command: "run", description: "شعّل workflow" },
   { command: "status", description: "واش راهو يخدم درك" },
   { command: "history", description: "آخر 10 تشغيلات" },
   { command: "cancel", description: "وقّف تشغيل راهو يخدم" },
+  { command: "youtube2", description: "اربط قناة يوتيوب 2 من التيليفون" },
   { command: "help", description: "قائمة الأوامر" },
 ];
 
@@ -62,6 +68,7 @@ const HELP = [
   "/status — واش راهو يخدم درك وآخر نتيجة",
   "/history — آخر 10 تشغيلات",
   "/cancel — وقّف تشغيل راهو يخدم",
+  "/youtube2 — اربط قناة يوتيوب 2 من التيليفون (بلا حاسوب)",
   "",
   "📲 تحت كل مقطع زر «ابعثو لتيك توك»: يبعثو لصندوق تيك توك وحدو.",
   "🎞️ ابعثلي فيديو تاع ضاري (ولا رابطو): نعدّلو كامل بلا قص ونرجّعهولك.",
@@ -176,7 +183,7 @@ async function gh(env, path, options = {}) {
 async function listRuns(env, count) {
   const data = await gh(env, `/actions/runs?per_page=${Math.max(count, 50)}`);
   // نوريو غير الـ workflows اللي في WORKFLOWS (نخبّيو Pages والقدام اللي تنحّاو)
-  const files = [...new Set([...Object.values(WORKFLOWS), TIKTOK_ONE, MANUAL].map((wf) => `.github/workflows/${wf.file}`))];
+  const files = [...new Set([...Object.values(WORKFLOWS), TIKTOK_ONE, MANUAL, YT2_CONNECT].map((wf) => `.github/workflows/${wf.file}`))];
   return data.workflow_runs.filter((run) => files.includes(run.path));
 }
 
@@ -224,6 +231,9 @@ async function handleUpdate(update, env) {
     || (String(message.document?.mime_type || "").startsWith("video/") ? message.document : null);
   if (media) return manualVideo(env, message, media);
   if (!message.text) return;
+  // الرابط اللي يرجعلك من Google (ربط يوتيوب 2) قبل روابط الفيديو
+  const local = message.text.match(LOCALHOST_LINK);
+  if (local) return yt2Code(env, message, local[0]);
   const link = message.text.match(/https?:\/\/\S+/);
   if (link && !message.text.startsWith("/")) return manualLink(env, message, link[0]);
 
@@ -244,6 +254,8 @@ async function handleUpdate(update, env) {
       return send(env, chatId, await historyText(env));
     case "/cancel":
       return cancelMenu(env, chatId);
+    case "/youtube2":
+      return yt2Links(env, chatId);
     default:
       return send(env, chatId, "ما فهمتش 🤔\n\n" + HELP);
   }
@@ -740,6 +752,41 @@ async function sendClipToTikTok2(query, env, runId, user, clip) {
     message_id: messageId,
     reply_markup: { inline_keyboard: [[{ text: "⏳ راهو يتبعث لتيك توك…", callback_data: "noop" }]] },
   });
+}
+
+// ── ربط يوتيوب 2 من التيليفون ─────────────────────────────────────────────
+async function dispatchYt2(env, inputs) {
+  await gh(env, `/actions/workflows/${YT2_CONNECT.file}/dispatches`, {
+    method: "POST",
+    body: JSON.stringify({ ref: "main", inputs }),
+  });
+}
+
+function yt2Error(error) {
+  return `❌ ما قدرتش نشعّل ${YT2_CONNECT.label}: ${error.message}` +
+    (error.message.startsWith("GitHub 404") || error.message.startsWith("GitHub 422")
+      ? `\n💡 لازم ${YT2_CONNECT.file} يكون في main (ادمج الـ PR).` : "");
+}
+
+async function yt2Links(env, chatId) {
+  try {
+    await dispatchYt2(env, { mode: "links", url: "" });
+  } catch (error) {
+    return send(env, chatId, yt2Error(error));
+  }
+  return send(env, chatId, "⏳ نجيبلك روابط الربط (قريب دقيقة)…");
+}
+
+async function yt2Code(env, message, url) {
+  const chatId = message.chat.id;
+  try {
+    await dispatchYt2(env, { mode: "code", url: url.slice(0, 2000) });
+  } catch (error) {
+    return send(env, chatId, yt2Error(error));
+  }
+  // الكود يخدم مرة وحدة برك، بصح نمسحو الرسالة باش ما يبقاش في الشات
+  await tg(env, "deleteMessage", { chat_id: chatId, message_id: message.message_id }).catch(() => null);
+  return send(env, chatId, "⏳ وصل الرابط. راني نربط القناة (قريب دقيقة)…");
 }
 
 // ── فيديو من عندك ─────────────────────────────────────────────────────────
