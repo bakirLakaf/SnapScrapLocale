@@ -153,6 +153,7 @@ jobs:
           YT2_LOGO_SIZE: ${{ vars.YT2_LOGO_SIZE }}
           SUB_LEAD: ${{ vars.SUB_LEAD }}
           TOKENS_BUNDLE: ${{ vars.YOUTUBE2_CHANNEL_ID != '' && secrets.TOKENS_BUNDLE || '' }}
+          YT2_TOKENS: ${{ vars.YOUTUBE2_CHANNEL_ID != '' && secrets.YT2_TOKENS || '' }}
           TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
           TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
           TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
