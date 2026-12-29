@@ -13,6 +13,7 @@ import json
 import os
 import re
 import sys
+import traceback
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -80,7 +81,16 @@ def main():
     message_id = os.environ.get("TG_MESSAGE_ID", "").strip()
     message_id = message_id if message_id.isdigit() else ""
     retry = {"text": "▶️ ابعث ليوتيوب (عاود)", "callback_data": youtube_button_data(run_id, clip)}
+    try:
+        return send_clip(download_dir, clip, run_id, message_id, retry)
+    except Exception as error:  # ما نخليوش الزر ⏳ للأبد
+        traceback.print_exc()
+        tell(f"❌ يوتيوب 2: خطأ ما كانش متوقع ({type(error).__name__}: {str(error)[:200]}).\n"
+             "عاود اضغط الزر، وإذا دام ابعثلي التفاصيل من صفحة التشغيل.", message_id, retry)
+        return 1
 
+
+def send_clip(download_dir, clip, run_id, message_id, retry):
     # نقبلو غير أسماء المقاطع تاعنا (حماية)
     if not re.fullmatch(r"clip_\d{2}\.mp4", clip) or not run_id.isdigit():
         tell(f"❌ طلب غالط: {clip!r} / {run_id!r}", message_id, {"text": "❌ طلب غالط", "callback_data": "noop"})

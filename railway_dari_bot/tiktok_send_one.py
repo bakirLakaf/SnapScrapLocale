@@ -13,6 +13,7 @@ import json
 import os
 import re
 import sys
+import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -56,6 +57,18 @@ def main():
     run_id = os.environ.get("SOURCE_RUN_ID", "").strip()
     message_id = os.environ.get("TG_MESSAGE_ID", "").strip()
     message_id = message_id if message_id.isdigit() else ""
+    try:
+        return send_clip(download_dir, clip, run_id, message_id)
+    except Exception as error:  # ما نخليوش الزر ⏳ للأبد
+        traceback.print_exc()
+        tell(f"❌ تيك توك: خطأ ما كانش متوقع ({type(error).__name__}: {str(error)[:200]}).\n"
+             "عاود اضغط الزر، وإذا دام ابعثلي التفاصيل من صفحة التشغيل.", message_id, "📲 ابعثو لتيك توك (عاود)")
+        if re.fullmatch(r"clip_\d{2}\.mp4", clip) and run_id.isdigit():
+            _restore_button(message_id, run_id, clip)
+        return 1
+
+
+def send_clip(download_dir, clip, run_id, message_id):
 
     # نقبلو غير أسماء المقاطع تاعنا (حماية)
     if not re.fullmatch(r"clip_\d{2}\.mp4", clip) or not run_id.isdigit():
