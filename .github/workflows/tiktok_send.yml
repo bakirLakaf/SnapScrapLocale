@@ -32,6 +32,11 @@ on:
         required: false
         default: ''
         type: string
+      keep:
+        description: 'الأزرار اللي تحت الفيديو (JSON) باش زر يوتيوب يبقى (فيديو من عندك)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -81,6 +86,7 @@ jobs:
           CLIP_NAME: ${{ inputs.clip }}
           SOURCE_RUN_ID: ${{ inputs.run_id }}
           TG_MESSAGE_ID: ${{ inputs.msg }}
+          TG_KEEP_BUTTONS: ${{ inputs.keep }}
           CLIP_ACCOUNT: ${{ inputs.profile == 'bot2' && inputs.account || '' }}
           # البوت 2 يبعث لحساب تيك توك الثاني ويجاوب في البوت 2
           TELEGRAM_BOT_TOKEN: ${{ inputs.profile == 'bot2' && secrets.BOT2_TOKEN || secrets.TELEGRAM_BOT_TOKEN }}

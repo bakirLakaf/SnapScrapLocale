@@ -1,0 +1,94 @@
+name: SnapScrap يوتيوب 2 (مقطع واحد)
+
+# يتشعل من زر «▶️ ابعث ليوتيوب» تحت فيديو من عندك في تيليغرام (بوت Cloudflare).
+# يحمّل المقطع من الـ ZIP تاع التشغيل اللي صنعو، يزيد اللوغو، ويرفعو لقناة يوتيوب 2 مبرمج.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'رقم التشغيل اللي فيه المقطع'
+        required: true
+        type: string
+      clip:
+        description: 'اسم المقطع (clip_01.mp4)'
+        required: true
+        type: string
+      msg:
+        description: 'رقم رسالة الفيديو في تيليغرام (باش نبدّلو الزر)'
+        required: false
+        type: string
+      keep:
+        description: 'الأزرار اللي تحت الفيديو (JSON) باش زر تيك توك يبقى'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+# مقطع وحد في المرة: باش زوج مقاطع ما ياخذوش نفس الوقت تاع النشر
+concurrency:
+  group: yt2-send
+  cancel-in-progress: false
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install ffmpeg (اللوغو)
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install Python dependencies
+        run: pip install --quiet requests numpy google-api-python-client google-auth-oauthlib google-auth-httplib2
+
+      # نفس السجل تاع تيليغرام (باش ما يترفعش نفس المقطع زوج مرات)
+      - name: Restore upload log
+        uses: actions/cache/restore@v4
+        with:
+          path: state/
+          key: upload-log-telegram-yt2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: upload-log-telegram-
+
+      - name: Prepare upload log folder
+        run: mkdir -p state && touch state/.keep
+
+      - name: Download the clip from its run
+        continue-on-error: true  # إذا الـ ZIP راح، السكربت يقول لك في تيليغرام
+        uses: actions/download-artifact@v4
+        with:
+          name: dari-shorts
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: dl
+
+      - name: Upload to YouTube 2
+        env:
+          SNAP_UPLOAD_DESTINATION: manual
+          CLIP_NAME: ${{ inputs.clip }}
+          SOURCE_RUN_ID: ${{ inputs.run_id }}
+          TG_MESSAGE_ID: ${{ inputs.msg }}
+          TG_KEEP_BUTTONS: ${{ inputs.keep }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          YOUTUBE2_CHANNEL_ID: ${{ vars.YOUTUBE2_CHANNEL_ID }}
+          YT2_PUBLISH_HOURS: ${{ vars.YT2_PUBLISH_HOURS }}
+          YT2_LOGO: ${{ vars.YT2_LOGO }}
+          YT2_LOGO_SIZE: ${{ vars.YT2_LOGO_SIZE }}
+          TOKENS_BUNDLE: ${{ secrets.TOKENS_BUNDLE }}
+          YT2_TOKENS: ${{ secrets.YT2_TOKENS }}
+        run: python railway_dari_bot/yt2_send_one.py dl
+
+      - name: Save upload log
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state/
+          key: upload-log-telegram-yt2-${{ github.run_id }}-${{ github.run_attempt }}

@@ -42,6 +42,8 @@ const NIGHTLY_UTC_HOUR = 1; // = 02:00 الجزائر
 
 // زر «📲 ابعثو لتيك توك» تحت كل مقطع → يشعل هذا الـ workflow (مقطع واحد)
 const TIKTOK_ONE = { file: "tiktok_send.yml", label: "📲 تيك توك (مقطع واحد)" };
+// زر «▶️ ابعث ليوتيوب» تحت فيديو من عندك → يرفعو لقناة يوتيوب 2 (مقطع واحد)
+const YT2_ONE = { file: "yt2_send.yml", label: "▶️ يوتيوب 2 (مقطع واحد)" };
 
 // تبعث فيديو (ولا رابط) للبوت → يتعدّل كامل بلا قص ويرجعلك بزر تيك توك
 const MANUAL = { file: "manual_clip.yml", label: "🎞️ فيديو من عندك" };
@@ -71,7 +73,8 @@ const HELP = [
   "/youtube2 — اربط قناة يوتيوب 2 من التيليفون (بلا حاسوب)",
   "",
   "📲 تحت كل مقطع زر «ابعثو لتيك توك»: يبعثو لصندوق تيك توك وحدو.",
-  "🎞️ ابعثلي فيديو تاع ضاري (ولا رابطو): نعدّلو كامل بلا قص ونرجّعهولك.",
+  "🎞️ ابعثلي فيديو تاع ضاري (ولا رابطو): نعدّلو كامل بلا قص ونرجّعهولك",
+  "   بزوج أزرار تحتو: «📲 ابعث لتيك توك» و«▶️ ابعث ليوتيوب» (القناة 2).",
   "   اكتب في الوصف ملاحظة للعنوان إذا حبيت، و«عاود» باش نعاودو فيديو تبعث من قبل.",
   "🌙 كل ليلة 02:00 نشعّل يوتيوب + تيليغرام وحدي.",
   "📋 التقرير الكامل تاع كل تشغيل يجيك هنا وحدو كي يكمل.",
@@ -183,7 +186,7 @@ async function gh(env, path, options = {}) {
 async function listRuns(env, count) {
   const data = await gh(env, `/actions/runs?per_page=${Math.max(count, 50)}`);
   // نوريو غير الـ workflows اللي في WORKFLOWS (نخبّيو Pages والقدام اللي تنحّاو)
-  const files = [...new Set([...Object.values(WORKFLOWS), TIKTOK_ONE, MANUAL, YT2_CONNECT].map((wf) => `.github/workflows/${wf.file}`))];
+  const files = [...new Set([...Object.values(WORKFLOWS), TIKTOK_ONE, YT2_ONE, MANUAL, YT2_CONNECT].map((wf) => `.github/workflows/${wf.file}`))];
   return data.workflow_runs.filter((run) => files.includes(run.path));
 }
 
@@ -272,6 +275,7 @@ async function handleButton(query, env) {
   }
 
   if (action === "tt") return sendClipToTikTok(query, env, value, extra);
+  if (action === "y2") return sendClipToYouTube(query, env, value, extra);
 
   if (action === "run") {
     const wf = WORKFLOWS[value];
@@ -306,31 +310,79 @@ async function handleButton(query, env) {
 }
 
 // ── زر «📲 ابعثو لتيك توك» ─────────────────────────────────────────────
-async function sendClipToTikTok(query, env, runId, clip) {
+// الأزرار تحت الفيديو: نبدّلو الزر اللي تضغط برك (⏳) ونخليو الباقي (فيديو من عندك فيه زوج).
+// keep = نفس الأزرار والزر المضغوط {self: true}: الـ workflow يحط فيه النتيجة ✅ ولا ❌.
+function pressedKeyboard(query, label) {
+  const rows = query.message?.reply_markup?.inline_keyboard || [];
+  const markup = [], keep = [];
+  let found = false, count = 0;
+  for (const row of rows) {
+    const m = [], k = [];
+    for (const button of row) {
+      if (!button.callback_data) continue;
+      count += 1;
+      if (!found && button.callback_data === query.data) {
+        found = true;
+        m.push({ text: label, callback_data: "noop" });
+        k.push({ self: true });
+      } else {
+        m.push({ text: button.text, callback_data: button.callback_data });
+        k.push({ text: button.text, callback_data: button.callback_data });
+      }
+    }
+    if (m.length) markup.push(m);
+    if (k.length) keep.push(k);
+  }
+  if (!found) return { markup: [[{ text: label, callback_data: "noop" }]], keep: null };
+  // زر واحد (مقاطع الليل): ما نبعثوش keep باش الـ workflow يخدم كيما قبل
+  return { markup, keep: count > 1 ? JSON.stringify(keep) : null };
+}
+
+async function clipButton(query, env, wf, inputs, waitLabel, toast) {
   const chatId = query.message.chat.id;
   const messageId = query.message.message_id;
-  if (!/^\d+$/.test(runId || "") || !/^clip_\d{2}\.mp4$/.test(clip || "")) {
-    return tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "زر غالط" });
-  }
+  const { markup, keep } = pressedKeyboard(query, waitLabel);
   try {
-    await gh(env, `/actions/workflows/${TIKTOK_ONE.file}/dispatches`, {
+    await gh(env, `/actions/workflows/${wf.file}/dispatches`, {
       method: "POST",
-      body: JSON.stringify({ ref: "main", inputs: { run_id: runId, clip, msg: String(messageId) } }),
+      body: JSON.stringify({
+        ref: "main",
+        inputs: { ...inputs, msg: String(messageId), ...(keep ? { keep } : {}) },
+      }),
     });
   } catch (error) {
     await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "ما خدمش" });
     const hint = error.message.startsWith("GitHub 404") || error.message.startsWith("GitHub 422")
-      ? `\nالملف ${TIKTOK_ONE.file} ماهوش في GitHub (فرع main). دير Merge للـ PR تاعو.`
+      ? `\nالملف ${wf.file} ماهوش في GitHub (فرع main)، ولا قديم. دير Merge للـ PR تاعو.`
       : "";
     return send(env, chatId, `❌ ${error.message}${hint}`);
   }
-  await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "⏳ راهو يتبعث لتيك توك" });
+  await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: toast });
   // نبدّلو الزر باش تعرف بلي راهو يخدم (الـ workflow يبدّلو ✅ ولا ❌ كي يكمل)
   return tg(env, "editMessageReplyMarkup", {
-    chat_id: chatId,
-    message_id: messageId,
-    reply_markup: { inline_keyboard: [[{ text: "⏳ راهو يتبعث لتيك توك…", callback_data: "noop" }]] },
+    chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: markup },
   });
+}
+
+function validClip(runId, clip) {
+  return /^\d+$/.test(runId || "") && /^clip_\d{2}\.mp4$/.test(clip || "");
+}
+
+async function sendClipToTikTok(query, env, runId, clip) {
+  if (!validClip(runId, clip)) {
+    return tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "زر غالط" });
+  }
+  return clipButton(query, env, TIKTOK_ONE, { run_id: runId, clip },
+    "⏳ راهو يتبعث لتيك توك…", "⏳ راهو يتبعث لتيك توك");
+}
+
+// ── زر «▶️ ابعث ليوتيوب» (فيديو من عندك) ─────────────────────────────────
+async function sendClipToYouTube(query, env, runId, clip) {
+  if (!validClip(runId, clip)) {
+    return tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "زر غالط" });
+  }
+  return clipButton(query, env, YT2_ONE, { run_id: runId, clip },
+    "⏳ راهو يترفع ليوتيوب…", "⏳ راهو يترفع ليوتيوب 2");
 }
 
 async function cancelMenu(env, chatId) {
@@ -820,7 +872,7 @@ async function manualVideo(env, message, media) {
   const mb = size ? `${(size / 1e6).toFixed(0)} MB` : "?";
   const lines = [
     `📥 وصل الفيديو (${mb}). راهو يتعدّل كامل بلا قص${force ? " (عاود)" : ""}…`,
-    "يرجعلك هنا بالعنوان والترجمة وزر تيك توك (غالبًا 5 حتى 20 دقيقة).",
+    "يرجعلك هنا بالعنوان والترجمة وزوج أزرار: تيك توك ويوتيوب 2 (غالبًا 5 حتى 20 دقيقة).",
   ];
   if (size > BOT_API_LIMIT) {
     lines.push("ℹ️ الفيديو فوق 20 MB: لازم TELEGRAM_API_ID و TELEGRAM_API_HASH في GitHub Secrets.");

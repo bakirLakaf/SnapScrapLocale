@@ -9,7 +9,7 @@ workflow: .github/workflows/manual_clip.yml (بوت Cloudflare يشعلو كي �
      - رابط (فيسبوك، يوتيوب، تيك توك، Google Drive...): yt-dlp ببصمة Chrome.
        فيسبوك: روابط المشاركة تتصلح، وإذا yt-dlp طاح نجيبو الفيديو من الصفحة مباشرة.
   2. المونتاج: content_engine.build_single_clip — الفيديو كامل بلا قص + عنوان + ترجمة + بداية قوية.
-  3. تيليغرام بزر «📲 ابعثو لتيك توك»، وقناة يوتيوب 2 إذا مشعولة (كيما مقاطع الليل).
+  3. تيليغرام بزوج أزرار تحت المقطع: «📲 ابعث لتيك توك» و«▶️ ابعث ليوتيوب» (يوتيوب 2). نتا تختار.
 
 المتغيرات: VIDEO_SOURCE (telegram/url)، TG_FILE_ID، TG_FILE_SIZE، TG_MESSAGE_ID، VIDEO_URL، VIDEO_NOTE، FORCE_RESEND.
 """
@@ -288,11 +288,11 @@ def main():
 
     from content_engine import build_single_clip
 
+    # تيك توك ويوتيوب 2 بالأزرار تحت المقطع (نتا تختار)، ماشي وحدهم كيما مقاطع الليل
     clip_log = ad.moment_log("telegram_clips")
-    yt2_log = ad.moment_log("youtube2_clips") if ad.YOUTUBE2_CHANNEL_ID else None
 
     def is_sent(keys):
-        return clip_log.keys_done(keys) and (yt2_log is None or yt2_log.keys_done(keys))
+        return clip_log.keys_done(keys)
 
     result = build_single_clip(raw_dir, out_dir, date_str, log=log, note=note,
                                is_sent=None if ad.FORCE_RESEND else is_sent)
@@ -304,12 +304,13 @@ def main():
         clip_log.keys[clip.video.name] = clip.keys
     telegram_send.send_shorts([c.video for c in result.clips], log, name=ad.INFLUENCER_NAME,
                               date_str=date_str, upload_log=None if ad.FORCE_RESEND else clip_log,
-                              mode_note="clips", tiktok_buttons=ad.TIKTOK_UPLOAD)
+                              mode_note="clips", tiktok_buttons=ad.TIKTOK_UPLOAD,
+                              youtube_buttons=bool(ad.YOUTUBE2_CHANNEL_ID))
     if ad.FORCE_RESEND:
         for clip in result.clips:
             clip_log.mark_done(clip.video, date_str)
-    if yt2_log is not None and hasattr(ad, "upload_clips_to_youtube2"):
-        ad.upload_clips_to_youtube2(result.clips, date_str, yt2_log)
+    if not ad.YOUTUBE2_CHANNEL_ID:
+        log("ℹ️ زر يوتيوب ما يبانش حتى تربط القناة 2 (/youtube2 في البوت).")
 
 
 if __name__ == "__main__":

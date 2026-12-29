@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from telegram_send import TelegramError, button_data, call, settings  # noqa: E402
+from telegram_send import TelegramError, button_data, call, keyboard_with, settings  # noqa: E402
 from tiktok_upload import (  # noqa: E402
     TikTokError, TikTokLimitError, TikTokPendingError, access_token, upload_short,
 )
@@ -35,9 +35,8 @@ def tell(text, message_id, button_text):
         if message_id:
             call(token, "editMessageReplyMarkup", data={
                 "chat_id": chat_id, "message_id": message_id,
-                "reply_markup": json.dumps({"inline_keyboard": [[
-                    {"text": button_text, "callback_data": "noop"},
-                ]]}),
+                "reply_markup": json.dumps({"inline_keyboard": keyboard_with(
+                    {"text": button_text, "callback_data": "noop"})}),
             })
     except TelegramError as error:
         print(f"ما قدرناش نبدّلو الزر: {error}")
@@ -106,9 +105,8 @@ def _restore_button(message_id, run_id, clip):
         token, chat_id = settings()
         call(token, "editMessageReplyMarkup", data={
             "chat_id": chat_id, "message_id": message_id,
-            "reply_markup": json.dumps({"inline_keyboard": [[
-                {"text": "📲 ابعثو لتيك توك (عاود)", "callback_data": button_data(run_id, clip)},
-            ]]}),
+            "reply_markup": json.dumps({"inline_keyboard": keyboard_with(
+                {"text": "📲 ابعثو لتيك توك (عاود)", "callback_data": button_data(run_id, clip)})}),
         })
     except TelegramError:
         pass
