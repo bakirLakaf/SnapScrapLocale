@@ -14,6 +14,7 @@ DESTINATION_NAMES = {
     "youtube": "يوتيوب",
     "tiktok": "تيك توك",
     "telegram": "تيليغرام",
+    "manual": "🎞️ فيديو من عندك",
 }
 
 

@@ -34,6 +34,11 @@ const NIGHTLY = ["telegram", "youtube"];
 // زر «📲 ابعثو لتيك توك» تحت كل مقطع → يشعل هذا الـ workflow (مقطع واحد)
 const TIKTOK_ONE = { file: "tiktok_send.yml", label: "📲 تيك توك (مقطع واحد)" };
 
+// تبعث فيديو (ولا رابط) للبوت → يتعدّل كامل بلا قص ويرجعلك بزر تيك توك
+const MANUAL = { file: "manual_clip.yml", label: "🎞️ فيديو من عندك" };
+const BOT_API_LIMIT = 20 * 1024 * 1024;
+const FORCE_WORD = /(^|\s)(عاود|force)(?=\s|$)/gi;
+
 const COMMANDS = [
   { command: "run", description: "شعّل workflow" },
   { command: "status", description: "واش راهو يخدم درك" },
@@ -51,6 +56,8 @@ const HELP = [
   "/cancel — وقّف تشغيل راهو يخدم",
   "",
   "📲 تحت كل مقطع زر «ابعثو لتيك توك»: يبعثو لصندوق تيك توك وحدو.",
+  "🎞️ ابعثلي فيديو تاع ضاري (ولا رابطو): نعدّلو كامل بلا قص ونرجّعهولك.",
+  "   اكتب في الوصف ملاحظة للعنوان إذا حبيت، و«عاود» باش نعاودو فيديو تبعث من قبل.",
   "🌙 كل ليلة 02:00 نشعّل يوتيوب + تيليغرام وحدي.",
   "📋 التقرير الكامل تاع كل تشغيل يجيك هنا وحدو كي يكمل.",
 ].join("\n");
@@ -142,7 +149,7 @@ async function gh(env, path, options = {}) {
 async function listRuns(env, count) {
   const data = await gh(env, `/actions/runs?per_page=${Math.max(count, 50)}`);
   // نوريو غير الـ workflows اللي في WORKFLOWS (نخبّيو Pages والقدام اللي تنحّاو)
-  const files = [...new Set([...Object.values(WORKFLOWS), TIKTOK_ONE].map((wf) => `.github/workflows/${wf.file}`))];
+  const files = [...new Set([...Object.values(WORKFLOWS), TIKTOK_ONE, MANUAL].map((wf) => `.github/workflows/${wf.file}`))];
   return data.workflow_runs.filter((run) => files.includes(run.path));
 }
 
@@ -178,12 +185,20 @@ async function handleUpdate(update, env) {
   if (update.callback_query) return handleButton(update.callback_query, env);
 
   const message = update.message;
-  if (!message?.text) return;
+  if (!message) return;
   const chatId = message.chat.id;
-  // البوت يجاوب غير على مولاه
+  // البوت يجاوب على مولاه برك
   if (String(chatId) !== String(env.OWNER_CHAT_ID)) {
     return tg(env, "sendMessage", { chat_id: chatId, text: "⛔ هذا البوت خاص." });
   }
+
+  // فيديو من عندك (كفيديو ولا كملف) ← المونتاج
+  const media = message.video
+    || (String(message.document?.mime_type || "").startsWith("video/") ? message.document : null);
+  if (media) return manualVideo(env, message, media);
+  if (!message.text) return;
+  const link = message.text.match(/https?:\/\/\S+/);
+  if (link && !message.text.startsWith("/")) return manualLink(env, message, link[0]);
 
   const command = message.text.split(/[\s@]/)[0].toLowerCase();
   switch (command) {
@@ -348,5 +363,64 @@ function send(env, chatId, text, replyMarkup) {
     text: text.slice(0, 4000),
     disable_web_page_preview: true,
     ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+  });
+}
+
+// ── فيديو من عندك ─────────────────────────────────────────────────────────
+function splitNote(text) {
+  const raw = String(text || "");
+  const force = raw.search(FORCE_WORD) !== -1;
+  const note = raw.replace(FORCE_WORD, " ").replace(/\s+/g, " ").trim().slice(0, 300);
+  return { note, force };
+}
+
+async function dispatchManual(env, inputs) {
+  await gh(env, `/actions/workflows/${MANUAL.file}/dispatches`, {
+    method: "POST",
+    body: JSON.stringify({ ref: "main", inputs }),
+  });
+}
+
+async function manualVideo(env, message, media) {
+  const chatId = message.chat.id;
+  const { note, force } = splitNote(message.caption);
+  const size = Number(media.file_size || 0);
+  try {
+    await dispatchManual(env, {
+      source: "telegram", file_id: media.file_id, file_size: String(size),
+      message_id: String(message.message_id), url: "", note, force: force ? "true" : "false",
+    });
+  } catch (error) {
+    return send(env, chatId, `❌ ما قدرتش نشعّل المونتاج: ${error.message}` +
+      (error.message.startsWith("GitHub 404") ? "\n💡 لازم manual_clip.yml يكون في main (ادمج الـ PR)." : ""));
+  }
+  const mb = size ? `${(size / 1e6).toFixed(0)} MB` : "?";
+  const lines = [
+    `📥 وصل الفيديو (${mb}). راهو يتعدّل كامل بلا قص${force ? " (عاود)" : ""}…`,
+    "يرجعلك هنا بالعنوان والترجمة وزر تيك توك (غالبًا 5 حتى 20 دقيقة).",
+  ];
+  if (size > BOT_API_LIMIT) {
+    lines.push("ℹ️ الفيديو فوق 20 MB: لازم TELEGRAM_API_ID و TELEGRAM_API_HASH في GitHub Secrets.");
+  }
+  return tg(env, "sendMessage", {
+    chat_id: chatId, text: lines.join("\n"), reply_to_message_id: message.message_id,
+  });
+}
+
+async function manualLink(env, message, url) {
+  const chatId = message.chat.id;
+  const { note, force } = splitNote(message.text.replace(url, " "));
+  try {
+    await dispatchManual(env, {
+      source: "url", file_id: "", file_size: "0", message_id: String(message.message_id),
+      url: url.slice(0, 1000), note, force: force ? "true" : "false",
+    });
+  } catch (error) {
+    return send(env, chatId, `❌ ما قدرتش نشعّل المونتاج: ${error.message}`);
+  }
+  return tg(env, "sendMessage", {
+    chat_id: chatId, reply_to_message_id: message.message_id,
+    text: `🔗 نحمّلو الفيديو من الرابط ونعدّلوه كامل بلا قص${force ? " (عاود)" : ""}…\n` +
+      "ℹ️ فيسبوك ويوتيوب ساعات يسدّو سيرفرات GitHub: إذا طاح، حمّل الفيديو في تيليفونك وابعثو نفسو.",
   });
 }
