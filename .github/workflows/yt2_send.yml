@@ -44,7 +44,7 @@ jobs:
           python-version: '3.11'
 
       - name: Install ffmpeg (اللوغو)
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        run: sudo rm -f /var/lib/man-db/auto-update && sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y ffmpeg
 
       - name: Install Python dependencies
         run: pip install --quiet requests numpy google-api-python-client google-auth-oauthlib google-auth-httplib2

@@ -50,7 +50,10 @@ def work_dirs():
 # ── التحميل ───────────────────────────────────────────────────────────────
 def download_bot_api(file_id, dest):
     token, _ = telegram_send.settings()
-    info = telegram_send.call(token, "getFile", {"file_id": file_id})
+    try:
+        info = telegram_send.call(token, "getFile", data={"file_id": file_id})
+    except telegram_send.TelegramError as error:
+        raise ManualError(f"تيليغرام ما خلاناش نحمّلو الفيديو ({error}). عاود ابعثو.") from None
     path = info.get("file_path")
     if not path:
         raise ManualError("تيليغرام ما عطاش رابط الفيديو.")
