@@ -18,11 +18,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from telegram_send import TelegramError, button_data, call, keyboard_with, settings  # noqa: E402
+from telegram_send import (  # noqa: E402
+    TelegramError, button_data, call, keyboard_with, other_buttons, settings,
+)
 from tiktok_upload import (  # noqa: E402
     TikTokError, TikTokLimitError, TikTokPendingError, access_token, upload_short,
 )
 from upload_log import UploadLog  # noqa: E402
+
+
+# الزر الآخر (يوتيوب) يترسم من السجل كي نلقاو المقطع (شوف telegram_send.keyboard_with)
+OTHERS = None
 
 
 def tell(text, message_id, button_text):
@@ -37,7 +43,7 @@ def tell(text, message_id, button_text):
             call(token, "editMessageReplyMarkup", data={
                 "chat_id": chat_id, "message_id": message_id,
                 "reply_markup": json.dumps({"inline_keyboard": keyboard_with(
-                    {"text": button_text, "callback_data": "noop"})}),
+                    {"text": button_text, "callback_data": "noop"}, OTHERS)}),
             })
     except TelegramError as error:
         print(f"ما قدرناش نبدّلو الزر: {error}")
@@ -81,6 +87,8 @@ def send_clip(download_dir, clip, run_id, message_id):
              message_id, "❌ المقطع ماهوش موجود")
         return 1
     path = matches[0]
+    global OTHERS
+    OTHERS = other_buttons(path, run_id, clip, own="tiktok")
 
     upload_log = UploadLog("tiktok_buttons", lambda p: [])  # البصمة = الملف نفسو
     if upload_log.is_done(path):
@@ -119,7 +127,7 @@ def _restore_button(message_id, run_id, clip):
         call(token, "editMessageReplyMarkup", data={
             "chat_id": chat_id, "message_id": message_id,
             "reply_markup": json.dumps({"inline_keyboard": keyboard_with(
-                {"text": "📲 ابعثو لتيك توك (عاود)", "callback_data": button_data(run_id, clip)})}),
+                {"text": "📲 ابعثو لتيك توك (عاود)", "callback_data": button_data(run_id, clip)}, OTHERS)}),
         })
     except TelegramError:
         pass

@@ -24,7 +24,9 @@ os.environ.setdefault("SNAP_UPLOAD_DESTINATION", "manual")  # أقرب وقت ف
 
 import auto_dari as ad  # noqa: E402  (فك التوكنات + log)
 import youtube_clips  # noqa: E402
-from telegram_send import TelegramError, call, keyboard_with, settings, youtube_button_data  # noqa: E402
+from telegram_send import (  # noqa: E402
+    TelegramError, call, keyboard_with, other_buttons, settings, youtube_button_data,
+)
 from upload_log import UploadLog  # noqa: E402
 
 
@@ -38,6 +40,10 @@ class Lines:
         self.lines.append(str(line))
 
 
+# الزر الآخر (تيك توك) يترسم من السجل كي نلقاو المقطع (شوف telegram_send.keyboard_with)
+OTHERS = None
+
+
 def tell(text, message_id, button):
     """رد على الفيديو في تيليغرام + نبدّلو زر يوتيوب برك."""
     print(text, flush=True)
@@ -49,7 +55,7 @@ def tell(text, message_id, button):
         try:
             call(token, "editMessageReplyMarkup", data={
                 "chat_id": chat_id, "message_id": message_id,
-                "reply_markup": json.dumps({"inline_keyboard": keyboard_with(button)}),
+                "reply_markup": json.dumps({"inline_keyboard": keyboard_with(button, OTHERS)}),
             })
         except TelegramError as error:
             print(f"ما قدرناش نبدّلو الزر: {error}")
@@ -106,6 +112,8 @@ def send_clip(download_dir, clip, run_id, message_id, retry):
              message_id, {"text": "❌ المقطع ماهوش موجود", "callback_data": "noop"})
         return 1
     path = matches[0]
+    global OTHERS
+    OTHERS = other_buttons(path, run_id, clip, own="youtube")
 
     upload_log = UploadLog("youtube2_buttons", lambda p: [])  # البصمة = الملف نفسو
     if upload_log.is_done(path):
