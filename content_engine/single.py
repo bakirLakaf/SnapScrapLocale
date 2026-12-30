@@ -137,7 +137,8 @@ def describe(snap, segments, curve, state, log, note=""):
         # «request» ماشي «parts»: parts هي أجزاء المقطع (Part) وتلزمنا من بعد للـ hook
         for what, request in attempts:
             try:
-                raw = generate(request, SCHEMA, log, label=f"Gemini (العنوان من {what})", sticky=False)
+                raw = generate(request, SCHEMA, log, label=f"Gemini (العنوان من {what})", sticky=False,
+                               timeout=config.GEMINI_TITLE_TIMEOUT)
                 source = "gemini"
                 log(f"🧠 Gemini ({model_name()}) شاف {what} وكتب العنوان: «{clean_title(raw.get('title', ''))}»")
                 if what == "الفيديو":
