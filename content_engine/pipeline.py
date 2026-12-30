@@ -48,7 +48,9 @@ def caption_text(clip):
         lines.append(clip.caption)
     if config.SHOW_CREDIT:
         lines.append(f"📸 من سنابات {config.INFLUENCER_NAME} (سناب: {config.SNAP_HANDLE})")
-    tags = list(dict.fromkeys(config.BASE_HASHTAGS.split() + list(clip.hashtags or [])))
+    # «#مقلب الشطة» → «#مقلب_الشطة»: هاشتاق فيه فراغ يتقسم ويروح نصو
+    tags = ["#" + "_".join(t.lstrip("#").split()) for t in config.BASE_HASHTAGS.split() + list(clip.hashtags or [])]
+    tags = list(dict.fromkeys(t for t in tags if t != "#"))
     lines.append(" ".join(tags))
     return "\n".join(lines)
 

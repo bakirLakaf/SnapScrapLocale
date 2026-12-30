@@ -9,6 +9,9 @@
 - الحصة: كل توكن = مشروع Google = حصة يومية. كي توكن يكمّل حصتو نروحو للي بعدو.
 - اللوغو: قبل الرفع نحرقو لوغو القناة (assets/yt2_logo.png) فوق على اليسار، في نسخة يوتيوب برك.
   تيليغرام وتيك توك يبقاو بلا لوغو. YT2_LOGO=off يحبسو، ولا مسار صورة PNG أخرى. YT2_LOGO_SIZE = العرض بالبيكسل.
+- العنوان: «العنوان #Shorts #الشخص #الموقف» (زوج هاشتاقات من المقطع، إذا يدخلو في 100 حرف).
+- الوصف: الكلام تاع المقطع + سطر الاشتراك (YT2_SUBSCRIBE، off يحبسو) + الهاشتاقات بلا تاع تيك توك
+  (#fyp...) وبلا معاودة، مع هاشتاق القناة (YT2_HASHTAG، الافتراضي #سنابات_وناسة).
 """
 import os
 import shutil
@@ -169,17 +172,82 @@ def read_caption(clip):
     return title, "\n".join(body), hashtags
 
 
+# هاشتاقات تيك توك/إنستا: ما يفيدو والو في يوتيوب
+TIKTOK_ONLY = {"#fyp", "#foryou", "#foryoupage", "#for_your_page", "#fy", "#fypシ", "#viral",
+               "#explore", "#اكسبلور", "#اكسبلورر", "#لايك", "#متابعة"}
+# عامين بزاف للعنوان: يبقاو في الوصف برك
+GENERIC = {"#shorts", "#short", "#سنابات", "#السعودية", "#snapchat", "#سناب", "#ضحك", "#مضحك"}
+TITLE_TAGS = 2
+TITLE_MAX = 100
+
+
+def channel_hashtag():
+    value = os.environ.get("YT2_HASHTAG", "#سنابات_وناسة").strip()
+    return clean_hashtag(value) if value and value.lower() != "off" else ""
+
+
+def subscribe_line():
+    value = os.environ.get("YT2_SUBSCRIBE", "").strip()
+    if value.lower() == "off":
+        return ""
+    return value or "🔔 اشترك في سنابات وناسة وفعّل الجرس باش يوصلك كل جديد 😂"
+
+
+def clean_hashtag(word):
+    """«#مقلب الشطة» ولا «مقلب» → «#مقلب_الشطة» / «#مقلب». يوتيوب ما يقبلش الفراغ ولا الرموز في الهاشتاق."""
+    word = word.strip().lstrip("#").strip()
+    word = "_".join(word.split())
+    word = "".join(ch for ch in word if ch.isalnum() or ch == "_").strip("_")
+    return f"#{word}" if word else ""
+
+
+def split_hashtags(line):
+    """سطر الهاشتاقات → قائمة نظيفة بلا معاودة (حتى بالحروف الكبار/الصغار) وبلا تاع تيك توك."""
+    seen, out = set(), []
+    for word in line.split():
+        tag = clean_hashtag(word) if word.startswith("#") else ""
+        key = tag.lower()
+        if tag and key not in seen and key not in TIKTOK_ONLY:
+            seen.add(key)
+            out.append(tag)
+    return out
+
+
+def title_with_tags(title, tags):
+    """«العنوان #Shorts #الشخص #الموقف»: نزيدو قد ما يدخل في 100 حرف."""
+    # لولا الخاصين (الشخص، الموقف)، وإذا ما كفاوش نكمّلو بالعامين (#سنابات...)
+    special = [t for t in tags if t.lower() not in GENERIC]
+    general = [t for t in tags if t.lower() in GENERIC and t.lower() not in ("#shorts", "#short")]
+    picked = special + general
+    full = title
+    added = 0
+    if len(f"{full} #Shorts") > TITLE_MAX:
+        return full[:TITLE_MAX].strip()   # العنوان طويل: يوتيوب يعرف الـ Short من الطول والشكل
+    full = f"{full} #Shorts"
+    for extra in picked:
+        if added == TITLE_TAGS:
+            break
+        if len(f"{full} {extra}") <= TITLE_MAX:
+            full = f"{full} {extra}"
+            added += 1
+    return full[:TITLE_MAX].strip()
+
+
 def build_body(clip, publish_at):
     title, text, hashtags = read_caption(clip)
-    if "#shorts" not in hashtags.lower():
-        hashtags = (hashtags + " #Shorts").strip()
-    full_title = f"{title} #Shorts" if len(title) <= 92 else title
-    tags = [t.lstrip("#").replace("_", " ") for t in hashtags.split() if t.startswith("#")]
+    tags = split_hashtags(hashtags)
+    brand = channel_hashtag()
+    description_tags = [t for t in tags if t.lower() != "#shorts"]
+    if brand and brand.lower() not in {t.lower() for t in description_tags}:
+        description_tags.append(brand)
+    description_tags.append("#Shorts")
+    description = "\n\n".join(p for p in (text, subscribe_line(), " ".join(description_tags)) if p)
+    keywords = [t.lstrip("#").replace("_", " ") for t in description_tags if t.lower() != "#shorts"]
     return {
         "snippet": {
-            "title": full_title[:100],
-            "description": "\n\n".join(p for p in (text, hashtags) if p)[:4900],
-            "tags": list(dict.fromkeys(tags))[:15],
+            "title": title_with_tags(title, tags),
+            "description": description[:4900],
+            "tags": list(dict.fromkeys(keywords))[:15],
             "categoryId": CATEGORY,
             "defaultLanguage": "ar",
             "defaultAudioLanguage": "ar",
