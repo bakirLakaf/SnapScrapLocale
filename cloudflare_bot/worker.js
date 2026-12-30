@@ -48,13 +48,14 @@ const YT2_ONE = { file: "yt2_send.yml", label: "▶️ يوتيوب 2 (مقطع 
 // تبعث فيديو (ولا رابط) للبوت → يتعدّل كامل بلا قص ويرجعلك بزر تيك توك
 const MANUAL = { file: "manual_clip.yml", label: "🎞️ فيديو من عندك" };
 const BOT_API_LIMIT = 20 * 1024 * 1024;
-const FORCE_WORD = /(^|\s)(عاود|force)(?=\s|$)/gi;
+const FORCE_WORD = /(^|\s)(عاود|force)(?=[\s.,!?؟،]|$)/gi;  // «عاود» وحدها (حتى مع نقطة ولا فاصلة)
 
 // ربط قناة يوتيوب 2 من التيليفون: /youtube2 ← روابط Google، ومن بعد تبعث رابط http://localhost…
 const YT2_CONNECT = { file: "yt2_connect.yml", label: "📺 ربط يوتيوب 2" };
 const LOCALHOST_LINK = /https?:\/\/(localhost|127\.0\.0\.1)[:/]\S*/i;
 
 const COMMANDS = [
+  { command: "menu", description: "القائمة بالأزرار" },
   { command: "run", description: "شعّل workflow" },
   { command: "status", description: "واش راهو يخدم درك" },
   { command: "history", description: "آخر 10 تشغيلات" },
@@ -79,6 +80,51 @@ const HELP = [
   "🌙 كل ليلة 02:00 نشعّل يوتيوب + تيليغرام وحدي.",
   "📋 التقرير الكامل تاع كل تشغيل يجيك هنا وحدو كي يكمل.",
 ].join("\n");
+
+// ── القائمة بالأزرار ──────────────────────────────────────────────────────
+const MENU_TEXT = [
+  "🤖 بوت SnapScrap",
+  "اختار من الأزرار، ولا ابعثلي فيديو تاع ضاري (ولا رابطو) ونعدّلوه.",
+].join("\n");
+
+const MENU = {
+  inline_keyboard: [
+    [{ text: "🚀 شعّل خدمة", callback_data: "m:run" }],
+    [{ text: "📊 الحالة", callback_data: "m:status" }, { text: "📜 السجل", callback_data: "m:history" }],
+    [{ text: "🛑 وقّف تشغيل", callback_data: "m:cancel" }, { text: "📺 ربط يوتيوب 2", callback_data: "m:yt2" }],
+    [{ text: "🎞️ كيفاش نبعث فيديو", callback_data: "m:video" }, { text: "❓ الأوامر", callback_data: "m:help" }],
+  ],
+};
+
+const BACK = { text: "🏠 القائمة", callback_data: "m:menu" };
+
+const VIDEO_HELP = [
+  "🎞️ فيديو من عندك",
+  "",
+  "1. ابعثلي فيديو تاع ضاري (من الجاليري) ولا رابطو (فيسبوك، يوتيوب، تيك توك...).",
+  "2. نعدّلوه كامل بلا قص: عنوان، ترجمة، وبداية قوية. يرجعلك بعد 3 حتى 10 دقايق.",
+  "3. تحتو زوج أزرار: «📲 ابعث لتيك توك» و«▶️ ابعث ليوتيوب» (القناة 2، باللوغو، في أقرب وقت فارغ).",
+  "",
+  "✍️ في الوصف (Add a caption) تقدر تكتب:",
+  "• ملاحظة للعنوان (مثلًا: مقلب الشطة في القهوة).",
+  "• «عاود» باش نعاودو المونتاج تاع فيديو تبعث من قبل.",
+  "🔁 ولا اضغط «عاود المونتاج» تحت الرسالة اللي تقول «تعدّل من قبل».",
+  "",
+  "ℹ️ فيديو فوق 20 MB يلزمو TELEGRAM_API_ID و TELEGRAM_API_HASH في GitHub Secrets.",
+].join("\n");
+
+function runKeyboard() {
+  return {
+    inline_keyboard: [
+      ...Object.entries(WORKFLOWS).map(([key, wf]) => [{ text: wf.label, callback_data: `run:${key}` }]),
+      [BACK],
+    ],
+  };
+}
+
+function refreshKeyboard(view) {
+  return { inline_keyboard: [[{ text: "🔄 حدّث", callback_data: `m:${view}` }, BACK]] };
+}
 
 export default {
   // التشغيل الليلي (Cron Trigger)
@@ -243,25 +289,93 @@ async function handleUpdate(update, env) {
   const command = message.text.split(/[\s@]/)[0].toLowerCase();
   switch (command) {
     case "/start":
+    case "/menu":
+      return send(env, chatId, MENU_TEXT, MENU);
     case "/help":
-      return send(env, chatId, HELP);
+      return send(env, chatId, HELP, MENU);
     case "/run":
-      return send(env, chatId, "واش تحب نشعّل؟", {
-        inline_keyboard: Object.entries(WORKFLOWS).map(([key, wf]) => [
-          { text: wf.label, callback_data: `run:${key}` },
-        ]),
-      });
+      return send(env, chatId, "واش تحب نشعّل؟", runKeyboard());
     case "/status":
-      return send(env, chatId, await statusText(env));
+      return send(env, chatId, await statusText(env), refreshKeyboard("status"));
     case "/history":
-      return send(env, chatId, await historyText(env));
+      return send(env, chatId, await historyText(env), refreshKeyboard("history"));
     case "/cancel":
       return cancelMenu(env, chatId);
     case "/youtube2":
       return yt2Links(env, chatId);
     default:
-      return send(env, chatId, "ما فهمتش 🤔\n\n" + HELP);
+      return send(env, chatId, "ما فهمتش 🤔 اختار من الأزرار:", MENU);
   }
+}
+
+// زر من القائمة: نبدّلو نفس الرسالة (ما نعمّروش الشات)
+async function editOrSend(env, chatId, messageId, text, keyboard) {
+  try {
+    return await tg(env, "editMessageText", {
+      chat_id: chatId, message_id: messageId, text: text.slice(0, 4000),
+      disable_web_page_preview: true, reply_markup: keyboard,
+    });
+  } catch (error) {
+    if (String(error.message).includes("message is not modified")) return null;
+    return send(env, chatId, text, keyboard);
+  }
+}
+
+async function menuButton(query, env, view) {
+  const chatId = query.message.chat.id;
+  const messageId = query.message.message_id;
+  const answer = (text = "") => tg(env, "answerCallbackQuery", { callback_query_id: query.id, text });
+  switch (view) {
+    case "menu":
+      await answer();
+      return editOrSend(env, chatId, messageId, MENU_TEXT, MENU);
+    case "help":
+      await answer();
+      return editOrSend(env, chatId, messageId, HELP, { inline_keyboard: [[BACK]] });
+    case "video":
+      await answer();
+      return editOrSend(env, chatId, messageId, VIDEO_HELP, { inline_keyboard: [[BACK]] });
+    case "run":
+      await answer();
+      return editOrSend(env, chatId, messageId, "واش تحب نشعّل؟", runKeyboard());
+    case "status":
+    case "history": {
+      const text = view === "status" ? await statusText(env) : await historyText(env);
+      await answer("🔄");
+      return editOrSend(env, chatId, messageId, text, refreshKeyboard(view));
+    }
+    case "cancel": {
+      const view2 = await cancelView(env);
+      await answer();
+      return editOrSend(env, chatId, messageId, view2.text, view2.keyboard);
+    }
+    case "yt2":
+      await answer("📺");
+      return yt2Links(env, chatId);
+    default:
+      return answer("زر قديم");
+  }
+}
+
+// ── زر «🔁 عاود المونتاج» (تحت «هاذ الفيديو تعدّل من قبل») ────────────────
+async function reEdit(query, env) {
+  const original = query.message.reply_to_message;
+  const media = original && (original.video
+    || (String(original.document?.mime_type || "").startsWith("video/") ? original.document : null));
+  const link = original?.text?.match(/https?:\/\/\S+/);
+  if (!original || (!media && !link)) {
+    return tg(env, "answerCallbackQuery", {
+      callback_query_id: query.id, show_alert: true,
+      text: "ما لقيتش الفيديو الأصلي. عاود ابعثو واكتب «عاود» في الوصف.",
+    });
+  }
+  await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "🔁 راهو يتعاود" });
+  const { markup } = pressedKeyboard(query, "⏳ راهو يتعاود المونتاج…");
+  await tg(env, "editMessageReplyMarkup", {
+    chat_id: query.message.chat.id, message_id: query.message.message_id,
+    reply_markup: { inline_keyboard: markup },
+  }).catch(() => null);
+  return media ? manualVideo(env, original, media, true) : manualLink(env, original, link[0], true);
 }
 
 async function handleButton(query, env) {
@@ -276,6 +390,8 @@ async function handleButton(query, env) {
 
   if (action === "tt") return sendClipToTikTok(query, env, value, extra);
   if (action === "y2") return sendClipToYouTube(query, env, value, extra);
+  if (action === "m") return menuButton(query, env, value);
+  if (action === "rf") return reEdit(query, env);
 
   if (action === "run") {
     const wf = WORKFLOWS[value];
@@ -299,13 +415,15 @@ async function handleButton(query, env) {
     }
     await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "تشعل ✅" });
     return send(env, chatId,
-      `🚀 تشعل ${wf.label}\nالتقرير يجيك هنا كي يكمل (${wf.inputs ? "غالبًا 10 حتى 20 دقيقة" : "غالبًا 20 حتى 60 دقيقة"}).\nتتبّعو بـ /status`);
+      `🚀 تشعل ${wf.label}\nالتقرير يجيك هنا كي يكمل (${wf.inputs ? "غالبًا 10 حتى 20 دقيقة" : "غالبًا 20 حتى 60 دقيقة"}).`,
+      { inline_keyboard: [[{ text: "📊 تتبّع", callback_data: "m:status" }, BACK]] });
   }
 
   if (action === "cancel") {
     await gh(env, `/actions/runs/${value}/cancel`, { method: "POST" });
     await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "توقّف" });
-    return send(env, chatId, "🛑 طلبت التوقيف. يوقف في ثواني.");
+    return send(env, chatId, "🛑 طلبت التوقيف. يوقف في ثواني.",
+      { inline_keyboard: [[{ text: "📊 الحالة", callback_data: "m:status" }, BACK]] });
   }
 }
 
@@ -385,14 +503,27 @@ async function sendClipToYouTube(query, env, runId, clip) {
     "⏳ راهو يترفع ليوتيوب…", "⏳ راهو يترفع ليوتيوب 2");
 }
 
-async function cancelMenu(env, chatId) {
+async function cancelView(env) {
   const running = (await listRuns(env, 20)).filter((run) => run.status !== "completed");
-  if (!running.length) return send(env, chatId, "✅ ما كان حتى تشغيل راهو يخدم.");
-  return send(env, chatId, "واش من تشغيل نوقّف؟", {
-    inline_keyboard: running.map((run) => [
-      { text: `🛑 ${run.name} — ${formatTime(run.created_at)}`, callback_data: `cancel:${run.id}` },
-    ]),
-  });
+  if (!running.length) {
+    return { text: "✅ ما كان حتى تشغيل راهو يخدم.", keyboard: { inline_keyboard: [[BACK]] } };
+  }
+  return {
+    text: "واش من تشغيل نوقّف؟",
+    keyboard: {
+      inline_keyboard: [
+        ...running.map((run) => [
+          { text: `🛑 ${run.name} — ${formatTime(run.created_at)}`, callback_data: `cancel:${run.id}` },
+        ]),
+        [BACK],
+      ],
+    },
+  };
+}
+
+async function cancelMenu(env, chatId) {
+  const view = await cancelView(env);
+  return send(env, chatId, view.text, view.keyboard);
 }
 
 // ── النصوص ──────────────────────────────────────────────────────────────
@@ -845,7 +976,8 @@ async function yt2Code(env, message, url) {
 function splitNote(text) {
   const raw = String(text || "");
   const force = raw.search(FORCE_WORD) !== -1;
-  const note = raw.replace(FORCE_WORD, " ").replace(/\s+/g, " ").trim().slice(0, 300);
+  const note = raw.replace(FORCE_WORD, " ").replace(/\s+/g, " ").trim()
+    .replace(/^[.,!?؟،\s]+$/, "").slice(0, 300);  // «عاود.» ما تخليش «.» كملاحظة
   return { note, force };
 }
 
@@ -856,9 +988,11 @@ async function dispatchManual(env, inputs) {
   });
 }
 
-async function manualVideo(env, message, media) {
+async function manualVideo(env, message, media, forceAgain = false) {
   const chatId = message.chat.id;
-  const { note, force } = splitNote(message.caption);
+  const split = splitNote(message.caption);
+  const note = split.note;
+  const force = split.force || forceAgain;
   const size = Number(media.file_size || 0);
   try {
     await dispatchManual(env, {
@@ -882,9 +1016,11 @@ async function manualVideo(env, message, media) {
   });
 }
 
-async function manualLink(env, message, url) {
+async function manualLink(env, message, url, forceAgain = false) {
   const chatId = message.chat.id;
-  const { note, force } = splitNote(message.text.replace(url, " "));
+  const split = splitNote(message.text.replace(url, " "));
+  const note = split.note;
+  const force = split.force || forceAgain;
   try {
     await dispatchManual(env, {
       source: "url", file_id: "", file_size: "0", message_id: String(message.message_id),
