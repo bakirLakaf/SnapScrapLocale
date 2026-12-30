@@ -66,9 +66,22 @@ DIALECT = f"ال{ORIGIN}ة" if ORIGIN.endswith("ي") else ORIGIN
 # وصف قصير للمحتوى يساعد Gemini يختار القصص
 CONTENT_HINT = env("CLIP_CONTEXT", "سوالف وجلسات مع ربعه (خيمة، بر، سيارة، قهوة)")
 BASE_HASHTAGS = env("CLIP_HASHTAGS", "#ضاري_الفلاح #سنابات #السعودية #fyp")
-# الأسماء اللي تبان بزاف في السنابات (باش Gemini يكتبهم صح). يذكرهم برك إذا تنسمعو ولا بانو بوضوح.
-# البوت 2 (CLIP_ACCOUNT) بلا أسماء، إلا إذا حطيت KNOWN_PEOPLE.
-KNOWN_PEOPLE = env("KNOWN_PEOPLE", "" if os.environ.get("CLIP_ACCOUNT", "").strip() else "أصيل، ناصر")
+# ناس ضاري اللي يبانو بزاف (باش Gemini يكتبهم صح في العناوين والترجمة). ماشي كلهم في كل فيديو:
+# يذكرهم برك إذا تنسمعو ولا بانو مكتوبين. البوت 2 (CLIP_ACCOUNT) بلا أسماء، إلا إذا حطيت KNOWN_PEOPLE.
+DARI_PEOPLE = "ضاري، أصيل، ناصر، أبو خالد، عمو الزيكا، أبو حجاج"
+KNOWN_PEOPLE = env("KNOWN_PEOPLE", "" if os.environ.get("CLIP_ACCOUNT", "").strip() else DARI_PEOPLE)
+
+
+def people_hint(for_subtitles=False):
+    """سطر للبرومبت فيه الأسماء (فارغ إذا ما كانش)."""
+    people = KNOWN_PEOPLE.strip()
+    if not people:
+        return ""
+    if for_subtitles:
+        return (f"أسماء ناس يبانو بزاف في سنابات {INFLUENCER_NAME}: {people}. "
+                "إذا سمعت واحد منهم اكتبو بهاذ الطريقة بالضبط، وما تزيدش اسم ما انقالش.")
+    return (f"أسماء ناس يبانو بزاف في سنابات {INFLUENCER_NAME} (باش تكتبهم صح): {people}. "
+            "ماشي كلهم في كل فيديو: ما تذكر واحد منهم إلا إذا تسمع اسمو ولا يبان مكتوب.")
 # فيديو من عندك: Gemini يشوف الفيديو نفسو (نسخة صغيرة بالصوت) باش العنوان يحكي واش صرا بالصح
 GEMINI_VIDEO = env("GEMINI_VIDEO", "1") == "1"
 GEMINI_VIDEO_MAX_MB = env_float("GEMINI_VIDEO_MAX_MB", 15)  # حد Gemini للطلب 20MB

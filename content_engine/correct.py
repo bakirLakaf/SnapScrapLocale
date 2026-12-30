@@ -19,7 +19,7 @@ from . import config
 from .gemini import GeminiError, generate, media_part, text_part
 from .render import extract_audio
 
-VERSION = "v4"  # كي يتبدّل، الترجمات المحفوظة القديمة ما تتعاودش تستعمل
+VERSION = "v5"  # كي يتبدّل، الترجمات المحفوظة القديمة ما تتعاودش تستعمل
 
 SCHEMA = {
     "type": "OBJECT",
@@ -44,6 +44,7 @@ PROMPT = """هذا صوت مقطع تيك توك من سنابات {name} ({orig
 
 معلومات تساعدك تفهم السياق:
 {context}
+{people}
 
 تفريغ آلي (Whisper) فيه أخطاء ونواقص. استعمله كمساعدة في التوقيت والكلمات، لكن لا تعتمد عليه:
 {whisper}
@@ -286,7 +287,8 @@ def correct_lines(segments, lines, state, clip_key, work_dir, log=print, context
 
     whisper = "\n".join(f"[{l['start']:.1f}-{l['end']:.1f}] {l['text']}" for l in lines) or "(Whisper ما كتب والو)"
     prompt = PROMPT.format(name=config.INFLUENCER_NAME, origin=config.ORIGIN, dialect=config.DIALECT,
-                           context=context or "-", whisper=whisper)
+                           context=context or "-", whisper=whisper,
+                           people=config.people_hint(for_subtitles=True))
     try:
         wav = extract_audio(segments, work_dir / f"{key}.wav")
         data = generate([text_part(prompt), media_part(wav.read_bytes(), "audio/wav")],
