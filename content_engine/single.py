@@ -25,6 +25,7 @@ SCHEMA = {
         "hashtags": {"type": "ARRAY", "items": {"type": "STRING"}},
         "score": {"type": "NUMBER"},
         "reason": {"type": "STRING"},
+        "overlay": {"type": "STRING", "nullable": True},
         "hook": {
             "type": "OBJECT",
             "nullable": True,
@@ -65,6 +66,7 @@ def build_prompt(snap, segments, info, note, with_video=False):
 4. hook (اختياري): أقوى 1.5 إلى 3 ثواني في الفيديو (الضحكة أو اللحظة الأقوى): start + end بالثواني من بداية الفيديو. نعرضها في البداية كتشويق.
 5. score: قوة الفيديو من 1 إلى 10 بصراحة.
 6. reason: سطر قصير يشرح وش صاير في الفيديو.
+7. overlay: الكتابة اللي فوق الفيديو (إذا كاينة) حرف بحرف، وإلا فارغ.
 
 الأسماء: ما تذكر حتى اسم (حتى {config.INFLUENCER_NAME}) إلا إذا تسمعو في الفيديو ولا يبان مكتوب.
 {config.INFLUENCER_NAME} يقدر ما يكونش في الفيديو. إذا ما عرفتش شكون، قول «الشباب» ولا «الربع».{names}
@@ -118,23 +120,30 @@ def describe(snap, segments, curve, state, log, note=""):
     raw, source = {}, "auto"
     if config.GEMINI_API_KEY:
         info = {}
-        try:
-            from .vision import describe_snaps
-
-            info = describe_snaps([snap], state, log).get(snap.idx) or {}
-        except Exception as error:
-            log(f"⚠️ قراية الصورة طاحت ({type(error).__name__}: {error}).")
         video = video_for_gemini(snap, log)
+        # كي Gemini يشوف الفيديو كامل، ما نحتاجوش طلب «الصور» (صورة وحدة): يقرا الكتابة من الفيديو
+        if not video:
+            try:
+                from .vision import describe_snaps
+
+                info = describe_snaps([snap], state, log).get(snap.idx) or {}
+            except Exception as error:
+                log(f"⚠️ قراية الصورة طاحت ({type(error).__name__}: {error}).")
         attempts = []
         if video:
             attempts.append(("الفيديو", [media_part(video, "video/mp4"),
                                          text_part(build_prompt(snap, segments, info, note, with_video=True))]))
         attempts.append(("الكلام", [text_part(build_prompt(snap, segments, info, note))]))
-        for what, parts in attempts:
+        # «request» ماشي «parts»: parts هي أجزاء المقطع (Part) وتلزمنا من بعد للـ hook
+        for what, request in attempts:
             try:
-                raw = generate(parts, SCHEMA, log, label=f"Gemini (العنوان من {what})", sticky=False)
+                raw = generate(request, SCHEMA, log, label=f"Gemini (العنوان من {what})", sticky=False)
                 source = "gemini"
                 log(f"🧠 Gemini ({model_name()}) شاف {what} وكتب العنوان: «{clean_title(raw.get('title', ''))}»")
+                if what == "الفيديو":
+                    # نفس الشكل تاع «الصور»: الترجمة تستعمل الكتابة فوق الفيديو كسياق
+                    overlay = str(raw.get("overlay") or "").strip()
+                    state.save_cached("vision", snap.sha, {"caption": overlay, "scene": str(raw.get("reason") or "")})
                 break
             except GeminiError as error:
                 log(f"⚠️ Gemini طاح بـ{what} ({error})"

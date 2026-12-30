@@ -199,8 +199,17 @@ def download_url(url, raw_dir):
         pass
     info = None
     try:
-        with yt_dlp.YoutubeDL(options) as ydl:
-            info = ydl.extract_info(url, download=True)
+        try:
+            with yt_dlp.YoutubeDL(options) as ydl:
+                info = ydl.extract_info(url, download=True)
+        except Exception as error:
+            # curl_cffi ماهوش متوافق مع yt-dlp ← نعاودو بلا بصمة Chrome بلاصة ما نطيحو
+            if "impersonate" not in str(error).lower() or "impersonate" not in options:
+                raise
+            log("⚠️ yt-dlp ما لقاش بصمة Chrome (curl_cffi) — نعاودو بلاها.")
+            options.pop("impersonate")
+            with yt_dlp.YoutubeDL(options) as ydl:
+                info = ydl.extract_info(url, download=True)
     except Exception as error:
         text = str(error)
         if is_facebook(url):
@@ -287,8 +296,8 @@ def already_sent(clip_log, keys):
         fresh = age < timedelta(days=ARTIFACT_DAYS - 0.5)
     except (TypeError, ValueError):
         pass
-    again = "باش تعاودو من الأول: ابعثو مرة أخرى واكتب «عاود» في الوصف."
-    buttons = None
+    again = "باش تعاودو من الأول: اضغط «🔁 عاود المونتاج»."
+    rows = []
     if match and fresh:
         run_id, clip = match.groups()
         row = []
@@ -296,9 +305,14 @@ def already_sent(clip_log, keys):
             row.append({"text": "📲 ابعث لتيك توك", "callback_data": telegram_send.button_data(run_id, clip)})
         if ad.YOUTUBE2_CHANNEL_ID:
             row.append({"text": "▶️ ابعث ليوتيوب", "callback_data": telegram_send.youtube_button_data(run_id, clip)})
-        buttons = json.dumps({"inline_keyboard": [row]}) if row else None
-    if buttons:
-        text = "⏭️ هاذ الفيديو تعدّل من قبل. هاهي الأزرار تاع المقطع اللي تعدّل:\n" + again
+        if row:
+            rows.append(row)
+    has_clip = bool(rows)
+    # البوت (Cloudflare) يلقى الفيديو الأصلي في الرسالة اللي نردّو عليها، ويعاود المونتاج
+    rows.append([{"text": "🔁 عاود المونتاج", "callback_data": "rf"}])
+    buttons = json.dumps({"inline_keyboard": rows})
+    if has_clip:
+        text = "⏭️ هاذ الفيديو تعدّل من قبل. هاهي الأزرار تاع المقطع اللي تعدّل.\n" + again
     else:
         text = "⏭️ هاذ الفيديو تعدّل وتبعث من قبل (المقطع فوق في الشات).\n" + again
     log(text.splitlines()[0])
