@@ -48,8 +48,7 @@ def build_prompt(snap, segments, info, note, with_video=False):
         extra.append(f"المشهد (من صورة وحدة): {info['scene']}")
     if note:
         extra.append(f"ملاحظة من صاحب الحساب: {note}")
-    people = config.KNOWN_PEOPLE.strip()
-    names = (f"\nأسماء تتكرر في هاذ السنابات (للكتابة الصحيحة برك): {people}." if people else "")
+    names = f"\n{config.people_hint()}" if config.people_hint() else ""
     seen = ("الفيديو نفسو معاك: شوفو كامل واسمع الصوت قبل ما تكتب. "
             "الحدث اللي يصير قدام الكاميرا أهم من الكلام الجانبي."
             if with_video else "ما عندكش الفيديو، عندك الكلام والكتابة برك.")
