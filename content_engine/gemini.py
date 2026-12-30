@@ -50,7 +50,7 @@ def _pace():
     _last_call = time.time()
 
 
-def _post(model, parts, schema, temperature):
+def _post(model, parts, schema, temperature, timeout):
     generation = {"responseMimeType": "application/json", "temperature": temperature}
     if schema:
         generation["responseSchema"] = schema
@@ -58,13 +58,18 @@ def _post(model, parts, schema, temperature):
     _pace()
     # المفتاح في الـ header ماشي في الرابط، باش ما يبانش في السجلات
     return requests.post(
-        API_URL.format(model=model), json=body, timeout=(15, 300),
+        API_URL.format(model=model), json=body, timeout=(15, timeout),
         headers={"x-goog-api-key": config.GEMINI_API_KEY, "Content-Type": "application/json"},
     )
 
 
-def generate(parts, schema=None, log=print, label="Gemini", temperature=0.6, sticky=True):
-    """يبعث الطلب ويرجّع JSON (dict). يطلّع GeminiError إذا كل الموديلات طاحو."""
+def generate(parts, schema=None, log=print, label="Gemini", temperature=0.6, sticky=True, timeout=None):
+    """يبعث الطلب ويرجّع JSON (dict). يطلّع GeminiError إذا كل الموديلات طاحو.
+
+    timeout: أقصى وقت (ثانية) نستنّاو فيه الرد. إذا الموديل ما ردّش، نروحو للموديل الجاي
+    بلا ما نعاودو معاه (موديل معلّق يعاود يعلق).
+    """
+    timeout = timeout or config.GEMINI_TIMEOUT
     global _working_model, _blocked
     if not config.GEMINI_API_KEY:
         raise GeminiError("GEMINI_API_KEY ماهوش موجود.")
@@ -79,12 +84,22 @@ def generate(parts, schema=None, log=print, label="Gemini", temperature=0.6, sti
     for model in models:
         use_schema = bool(schema)
         for attempt in range(3):
+            started = time.time()
             try:
-                response = _post(model, parts, schema if use_schema else None, temperature)
+                response = _post(model, parts, schema if use_schema else None, temperature, timeout)
+            except requests.ReadTimeout:
+                last_error = f"{model}: ما ردّش في {int(timeout)} ثانية"
+                log(f"⏱️ {label}: {model} ما ردّش في {int(timeout)} ثانية — نجرّبو الموديل الجاي.")
+                break
             except requests.RequestException as error:
                 last_error = f"{model}: مشكل اتصال ({type(error).__name__})"
-                time.sleep(5)
+                if attempt < 2:
+                    log(f"🔌 {label}: مشكل اتصال مع {model} ({type(error).__name__}) — نعاودو بعد 5 ثانية.")
+                    time.sleep(5)
                 continue
+            took = time.time() - started
+            if took > 45:
+                log(f"🐢 {label}: {model} ردّ بعد {int(took)} ثانية.")
             status = response.status_code
             if status == 200:
                 try:
@@ -108,7 +123,9 @@ def generate(parts, schema=None, log=print, label="Gemini", temperature=0.6, sti
                 use_schema = False      # الموديل ما يقبلش الـ schema → نعاودو بلاه
                 continue
             if status in (429, 500, 503) and attempt < 2:
-                time.sleep((8 if status == 503 else 20) * (attempt + 1))
+                wait = (8 if status == 503 else 20) * (attempt + 1)
+                log(f"⏳ {label}: {model} مشغول (HTTP {status}) — نعاودو بعد {wait} ثانية.")
+                time.sleep(wait)
                 continue
             break                       # 404 (موديل ماكانش) / 403 / ... → الموديل الجاي
         log(f"⚠️ {label}: {last_error}")
