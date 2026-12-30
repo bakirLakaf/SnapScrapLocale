@@ -66,6 +66,12 @@ DIALECT = f"ال{ORIGIN}ة" if ORIGIN.endswith("ي") else ORIGIN
 # وصف قصير للمحتوى يساعد Gemini يختار القصص
 CONTENT_HINT = env("CLIP_CONTEXT", "سوالف وجلسات مع ربعه (خيمة، بر، سيارة، قهوة)")
 BASE_HASHTAGS = env("CLIP_HASHTAGS", "#ضاري_الفلاح #سنابات #السعودية #fyp")
+# الأسماء اللي تبان بزاف في السنابات (باش Gemini يكتبهم صح). يذكرهم برك إذا تنسمعو ولا بانو بوضوح.
+# البوت 2 (CLIP_ACCOUNT) بلا أسماء، إلا إذا حطيت KNOWN_PEOPLE.
+KNOWN_PEOPLE = env("KNOWN_PEOPLE", "" if os.environ.get("CLIP_ACCOUNT", "").strip() else "أصيل، ناصر")
+# فيديو من عندك: Gemini يشوف الفيديو نفسو (نسخة صغيرة بالصوت) باش العنوان يحكي واش صرا بالصح
+GEMINI_VIDEO = env("GEMINI_VIDEO", "1") == "1"
+GEMINI_VIDEO_MAX_MB = env_float("GEMINI_VIDEO_MAX_MB", 15)  # حد Gemini للطلب 20MB
 # ذكر حساب السناب (dary_1256) فوق الفيديو وفي الوصف: مطفي. 1 = يرجع في الزوج.
 SHOW_CREDIT = env("SHOW_CREDIT", "0") == "1"
 

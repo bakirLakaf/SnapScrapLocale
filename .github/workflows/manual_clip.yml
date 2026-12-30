@@ -97,6 +97,9 @@ jobs:
           TIKTOK_UPLOAD: ${{ vars.TIKTOK_ENABLED }}   # زر «📲 ابعثو لتيك توك»
           # يوتيوب 2 بالزر برك (yt2_send.yml): هنا نحتاجو برك نعرفو واش القناة مربوطة باش يبان الزر
           YOUTUBE2_CHANNEL_ID: ${{ vars.YOUTUBE2_CHANNEL_ID }}
+          # الأسماء اللي تبان بزاف (Variable اختيارية، الافتراضي: أصيل، ناصر)
+          KNOWN_PEOPLE: ${{ vars.KNOWN_PEOPLE }}
+          GEMINI_VIDEO: ${{ vars.GEMINI_VIDEO }}
           SUB_LEAD: ${{ vars.SUB_LEAD }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}

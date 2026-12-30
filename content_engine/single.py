@@ -4,14 +4,17 @@
 (2-3 ثواني من وسط الفيديو نعرضوها في الأول كتشويق، الفيديو يبقى كامل من بعدها) ←
 ترجمة مصححة ← مونتاج ← clip_01.mp4 + clip_01.txt.
 """
+import os
+import subprocess
+import tempfile
 import time
 from pathlib import Path
 
 from . import config
-from .gemini import GeminiError, generate, model_name, text_part
+from .gemini import GeminiError, generate, media_part, model_name, text_part
 from .pick import Clip, Part, _parse_hook, clean_title
 from .pipeline import EngineResult, moment_keys, render_clips
-from .snaps import LOUD_STEP, list_snaps, loudness_curve
+from .snaps import LOUD_STEP, ffmpeg_bin, list_snaps, loudness_curve
 from .state import State
 
 SCHEMA = {
@@ -36,31 +39,69 @@ def dialect():
     return getattr(config, "DIALECT", "السعودية")
 
 
-def build_prompt(snap, segments, info, note):
+def build_prompt(snap, segments, info, note, with_video=False):
     lines = [f"[{s['start']:.1f}-{s['end']:.1f}] {s['text']}" for s in segments] or ["(بدون كلام مفهوم)"]
     extra = []
     if info.get("caption"):
         extra.append(f"الكتابة فوق الفيديو: «{info['caption']}»")
-    if info.get("scene"):
-        extra.append(f"المشهد: {info['scene']}")
+    if info.get("scene") and not with_video:
+        extra.append(f"المشهد (من صورة وحدة): {info['scene']}")
     if note:
         extra.append(f"ملاحظة من صاحب الحساب: {note}")
+    people = config.KNOWN_PEOPLE.strip()
+    names = (f"\nأسماء تتكرر في هاذ السنابات (للكتابة الصحيحة برك): {people}." if people else "")
+    seen = ("الفيديو نفسو معاك: شوفو كامل واسمع الصوت قبل ما تكتب. "
+            "الحدث اللي يصير قدام الكاميرا أهم من الكلام الجانبي."
+            if with_video else "ما عندكش الفيديو، عندك الكلام والكتابة برك.")
     return f"""أنت مونتير محترف لمقاطع تيك توك القصيرة.
-عندك فيديو واحد كامل ({snap.duration:.0f} ثانية) من سنابات {config.INFLUENCER_NAME} مع ربعه.
+عندك فيديو واحد كامل ({snap.duration:.0f} ثانية) من سنابات {config.INFLUENCER_NAME}.
+{seen}
 الفيديو راح ينشر كامل كيما هو، بلا قص. المطلوب تكتب له المعلومات:
 
-1. title: عنوان باللهجة {dialect()} من 3 إلى 9 كلمات يشرح الموقف بصدق ويشوّق. بالحروف العربية فقط (بدون كلمات إنجليزية) وبدون إيموجي. بدون كذب أو مبالغة ما صارت. بدون إساءة أو سخرية جارحة من أحد.
+1. title: عنوان باللهجة {dialect()} من 3 إلى 9 كلمات يحكي **الحدث الأساسي** في الفيديو (مقلب، تحدي، موقف، ردة فعل...)
+   ماشي كلمة جانبية من السوالف. يشوّق بصدق. بالحروف العربية فقط (بدون كلمات إنجليزية) وبدون إيموجي.
+   بدون كذب أو مبالغة ما صارت. بدون إساءة أو سخرية جارحة من أحد.
 2. caption: وصف تيك توك سطر أو سطرين باللهجة {dialect()}، تقدر تحط فيه إيموجي.
 3. hashtags: من 3 إلى 5 هاشتاقات عربية مرتبطة بالموقف (بدون #fyp).
-4. hook (اختياري): أقوى 1.5 إلى 3 ثواني في الفيديو (الضحكة أو الجملة الأقوى): start + end بالثواني من بداية الفيديو. نعرضها في البداية كتشويق.
+4. hook (اختياري): أقوى 1.5 إلى 3 ثواني في الفيديو (الضحكة أو اللحظة الأقوى): start + end بالثواني من بداية الفيديو. نعرضها في البداية كتشويق.
 5. score: قوة الفيديو من 1 إلى 10 بصراحة.
 6. reason: سطر قصير يشرح وش صاير في الفيديو.
+
+الأسماء: ما تذكر حتى اسم (حتى {config.INFLUENCER_NAME}) إلا إذا تسمعو في الفيديو ولا يبان مكتوب.
+{config.INFLUENCER_NAME} يقدر ما يكونش في الفيديو. إذا ما عرفتش شكون، قول «الشباب» ولا «الربع».{names}
 
 {chr(10).join(extra)}
 
 الكلام مكتوب آلياً (فيه أخطاء، افهم المعنى العام):
 {chr(10).join(lines)}
 """
+
+
+def video_for_gemini(snap, log=print):
+    """نسخة صغيرة من الفيديو (480p، صورتين في الثانية، صوت خفيف) باش Gemini يشوف ويسمع. None إذا ما صلحتش."""
+    if not config.GEMINI_VIDEO or snap.duration > 300:
+        return None
+    handle, name = tempfile.mkstemp(suffix=".mp4")
+    out = Path(name)
+    try:
+        os.close(handle)
+        cmd = [ffmpeg_bin(), "-y", "-v", "error", "-i", str(snap.path),
+               "-vf", "scale=-2:480,fps=2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "32",
+               "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "1", "-b:a", "48k", "-movflags", "+faststart", str(out)]
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        size = out.stat().st_size if out.exists() else 0
+        if result.returncode or not size:
+            log(f"⚠️ نسخة Gemini تاع الفيديو ما خرجتش: {result.stderr.strip()[-160:]}")
+            return None
+        if size > config.GEMINI_VIDEO_MAX_MB * 1e6:
+            log(f"ℹ️ الفيديو كبير على Gemini ({size / 1e6:.1f} MB): نكملو بالكلام والصورة برك.")
+            return None
+        return out.read_bytes()
+    except (OSError, subprocess.TimeoutExpired) as error:
+        log(f"⚠️ نسخة Gemini تاع الفيديو ما خرجتش ({type(error).__name__}).")
+        return None
+    finally:
+        out.unlink(missing_ok=True)
 
 
 def _fallback_hook(snap, curve):
@@ -84,13 +125,21 @@ def describe(snap, segments, curve, state, log, note=""):
             info = describe_snaps([snap], state, log).get(snap.idx) or {}
         except Exception as error:
             log(f"⚠️ قراية الصورة طاحت ({type(error).__name__}: {error}).")
-        try:
-            raw = generate([text_part(build_prompt(snap, segments, info, note))], SCHEMA, log,
-                           label="Gemini (العنوان)", sticky=False)
-            source = "gemini"
-            log(f"🧠 Gemini ({model_name()}) كتب العنوان: «{clean_title(raw.get('title', ''))}»")
-        except GeminiError as error:
-            log(f"⚠️ Gemini طاح ({error}) — نكملو بلا عنوان.")
+        video = video_for_gemini(snap, log)
+        attempts = []
+        if video:
+            attempts.append(("الفيديو", [media_part(video, "video/mp4"),
+                                         text_part(build_prompt(snap, segments, info, note, with_video=True))]))
+        attempts.append(("الكلام", [text_part(build_prompt(snap, segments, info, note))]))
+        for what, parts in attempts:
+            try:
+                raw = generate(parts, SCHEMA, log, label=f"Gemini (العنوان من {what})", sticky=False)
+                source = "gemini"
+                log(f"🧠 Gemini ({model_name()}) شاف {what} وكتب العنوان: «{clean_title(raw.get('title', ''))}»")
+                break
+            except GeminiError as error:
+                log(f"⚠️ Gemini طاح بـ{what} ({error})"
+                    + (" — نعاودو بالكلام برك." if what == "الفيديو" else " — نكملو بلا عنوان."))
     else:
         log("ℹ️ ما كانش GEMINI_API_KEY — بلا عنوان.")
 
